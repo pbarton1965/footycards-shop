@@ -17,13 +17,11 @@ const EMPTY_BUYER = { name: "", phone: "", email: "", address: "", note: "" };
 
 const CZK = (n) => Number(n).toLocaleString("cs-CZ") + " Kč";
 const SHOP_EMAIL = "pbartonvozice@seznam.cz";
-// TODO: doplň skutečné údaje prodejce — zobrazují se v Obchodních podmínkách a GDPR
+// Prodávající vystupuje při tomto prodeji jako soukromý sběratel.
 const SELLER = {
   name: "Petr Bartoň",
-  address: "Aloise Mareše 180,Mladá Vožice,39143",
-  ico: "[IČO — pokud máš]",
+  address: "Aloise Mareše 180, 391 43 Mladá Vožice",
   email: SHOP_EMAIL,
-  note: "Prodej jako soukromá osoba (bez IČO) — nejde o podnikatelskou činnost.",
 };
 
 // ---------- local storage (jen košík, údaje kupujícího a vlastní objednávky v tomto zařízení) ----------
@@ -1346,11 +1344,8 @@ function H2({ children }) {
 function TermsView() {
   return (
     <LegalPage title="Obchodní podmínky">
-      <p style={{ fontSize: 12.5, color: "#8B92A6" }}>
-        Výchozí šablona, kterou je před zveřejněním potřeba přizpůsobit skutečnému postavení prodávajícího, jeho kontaktním údajům a podmínkám dopravy.
-      </p>
       <H2>1. Prodávající</H2>
-      <p>{SELLER.name}, {SELLER.address}. IČO: {SELLER.ico}. Kontakt: {SELLER.email}.</p>
+      <p>{SELLER.name}, {SELLER.address}. E-mail: {SELLER.email}. Prodávající nabízí karty ze své soukromé sbírky a při tomto prodeji nejedná v rámci podnikatelské činnosti.</p>
 
       <H2>2. Nabídka a stav karet</H2>
       <p>Každá karta je popsána vlastním názvem, cenou, dostupným množstvím a uvedeným stavem. Kupující se před objednáním seznámí s popisem a fotografiemi konkrétní karty. U sběratelských karet může být běžné opotřebení odpovídající uvedenému stavu; popis stavu však neomezuje práva z vadného plnění, která nelze smluvně vyloučit.</p>
@@ -1362,27 +1357,13 @@ function TermsView() {
       <p>Ceny karet jsou uvedeny v českých korunách. Součet v košíku zahrnuje ceny karet; případná cena dopravy v něm není zahrnuta a bude kupujícímu sdělena před potvrzením objednávky. Způsob a cenu dopravy si strany dohodnou individuálně.</p>
       <p>Je-li u objednávky zobrazen QR kód, lze zaplatit bankovním převodem podle uvedených údajů. Není-li QR platba dostupná, prodávající s kupujícím dohodne jiný způsob platby. Údaje k platbě a variabilní symbol musí odpovídat konkrétní objednávce.</p>
 
-      <H2>5. Odstoupení od smlouvy</H2>
-      <p>Pokud prodávající při konkrétním prodeji jedná jako podnikatel a kupující jako spotřebitel, může kupující u smlouvy uzavřené na dálku odstoupit bez udání důvodu do 14 dnů ode dne převzetí zboží, nestanoví-li zákon výjimku. Lhůta je zachována, pokud kupující odešle oznámení o odstoupení před jejím uplynutím.</p>
-      <p>Odstoupení lze oznámit na {SELLER.email} jednoznačným prohlášením, ze kterého je patrné, od které objednávky nebo její části kupující odstupuje. Zboží odešle kupující zpět bez zbytečného odkladu, nejpozději do 14 dnů od oznámení odstoupení, na adresu {SELLER.address}. Lhůta je zachována, pokud kupující odešle zboží před jejím uplynutím.</p>
-      <p>Přímé náklady na vrácení zboží nese kupující, pokud o tom byl před uzavřením smlouvy informován; jinak je nese prodávající. Prodávající vrátí všechny přijaté platby včetně nákladů na dodání ve výši odpovídající nejlevnějšímu nabízenému způsobu dodání, a to do 14 dnů od odstoupení a stejným způsobem, jakým platbu přijal, pokud se strany nedohodnou jinak. S vrácením peněz může vyčkat do chvíle, kdy obdrží vrácené zboží nebo doklad o jeho odeslání, podle toho, co nastane dříve. Kupující odpovídá za snížení hodnoty zboží, které vzniklo nakládáním nad rámec nezbytný k seznámení se s jeho povahou, vlastnostmi a funkčností.</p>
-      <p>Pokud prodávající při konkrétním prodeji nejedná jako podnikatel, zákonné spotřebitelské právo na odstoupení od smlouvy uzavřené na dálku se neuplatní; prodávající a kupující se však mohou na vrácení zboží dohodnout.</p>
-      <p>Vzorový formulář pro případ, že se na smlouvu vztahuje zákonné právo spotřebitele na odstoupení:</p>
-      <div style={{ padding: 12, border: "1px solid #2A2E3D", borderRadius: 8 }}>
-        <p>Adresát: {SELLER.name}, {SELLER.address}, {SELLER.email}</p>
-        <p>Oznamuji, že tímto odstupuji od smlouvy o nákupu tohoto zboží: [název karty].</p>
-        <p>Číslo objednávky: [číslo]. Datum objednání / datum převzetí: [datum].</p>
-        <p>Jméno a příjmení spotřebitele: [údaj]. Adresa spotřebitele: [adresa].</p>
-        <p>Podpis spotřebitele (pouze při oznámení v listinné podobě): [podpis]. Datum: [datum].</p>
-      </div>
+      <H2>5. Vrácení zboží</H2>
+      <p>Jde o soukromý prodej sběratele mimo podnikatelskou činnost. Zákonné právo spotřebitele odstoupit bez udání důvodu do 14 dnů, které se vztahuje na smlouvy uzavřené s podnikatelem, se na tento prodej mezi soukromými osobami neuplatní. Pokud si kupující přeje zboží vrátit, může prodávající vrácení přijmout po předchozí dohodě; bez takové dohody nárok na vrácení bez udání důvodu nevzniká. Tím nejsou dotčena práva z vad podle občanského zákoníku.
 
       <H2>6. Práva z vadného plnění a reklamace</H2>
       <p>Vadu nebo nesoulad karty s jejím popisem může kupující oznámit na {SELLER.email}. Uvede číslo objednávky, kartu a popis problému; fotografie může pomoci věc posoudit. Práva kupujícího a způsob vyřízení se řídí právními předpisy a postavením stran. Uvedený stav karty ani její běžné opotřebení samo o sobě nevylučuje práva z vady, která nebyla v popisu uvedena nebo kterou nelze smluvně vyloučit.</p>
 
-      <H2>7. Mimosoudní řešení spotřebitelských sporů</H2>
-      <p>Je-li kupující spotřebitelem a prodávající podnikatelem, může se kupující s nevyřešeným spotřebitelským sporem obrátit na Českou obchodní inspekci v rámci mimosoudního řešení sporů. Více informací je na <a href="https://coi.gov.cz/" target="_blank" rel="noreferrer" style={{ color: "#C9A227" }}>coi.gov.cz</a>.</p>
-
-      <H2>8. Závěrečná ustanovení</H2>
+      <H2>7. Závěrečná ustanovení</H2>
       <p>Právní vztahy se řídí právním řádem České republiky. Nic v těchto podmínkách neomezuje práva, od kterých se nelze odchýlit v neprospěch kupujícího.</p>
     </LegalPage>
   );
@@ -1391,7 +1372,7 @@ function PrivacyView() {
   return (
     <LegalPage title="Ochrana osobních údajů">
       <p style={{ fontSize: 12.5, color: "#8B92A6" }}>
-        Tyto informace popisují zpracování údajů při objednávce v obchodě. Před zveřejněním správce doplní a ověří své identifikační údaje, konkrétní poskytovatele e-mailu a Telegramu, případné předávání údajů mimo EU včetně použitých záruk a pravidla uchovávání podle skutečného nastavení.
+        Správcem údajů je soukromý sběratel provozující tento obchod. Údaje z objednávky používá pouze k vyřízení objednávky, související komunikaci a ochraně svých práv.
       </p>
 
       <H2>1. Správce osobních údajů</H2>
@@ -1423,24 +1404,18 @@ function ComplaintsView() {
   return (
     <LegalPage title="Reklamační řád">
       <p style={{ fontSize: 12.5, color: "#8B92A6" }}>
-        Tento postup se použije podle právních předpisů a podle toho, zda prodávající při konkrétním prodeji jedná jako podnikatel. Zvláštní spotřebitelská pravidla níže platí při prodeji podnikatelem spotřebiteli.
+        Tato pravidla se vztahují na soukromý prodej sběratele mimo podnikatelskou činnost.
       </p>
 
-      <H2>1. Jak reklamaci uplatnit</H2>
+      <H2>1. Jak oznámit vadu</H2>
       <p>Vadu nebo nesoulad karty s jejím popisem oznamte e-mailem na {SELLER.email}. Uveďte své jméno, číslo objednávky, název nebo jiné označení karty a popis vady včetně toho, kdy jste ji zjistili. Fotografie může posouzení usnadnit, její přiložení však není podmínkou pro oznámení vady. Prodávající s vámi domluví další postup a případné předání karty k posouzení.</p>
 
-      <H2>2. Potvrzení a vyřízení reklamace</H2>
-      <p>Pokud prodávající jedná jako podnikatel a kupující jako spotřebitel, prodávající potvrdí přijetí reklamace a uvede její datum, obsah a požadovaný způsob vyřízení. Reklamaci včetně odstranění vady vyřídí a spotřebitele o vyřízení informuje bez zbytečného odkladu, nejpozději do 30 dnů od uplatnění, pokud se s ním nedohodne na delší lhůtě. Marné uplynutí této lhůty zakládá spotřebiteli práva stanovená zákonem.</p>
-      <p>V ostatních případech se způsob a lhůta řešení posuzují podle příslušných pravidel občanského zákoníku a konkrétní smlouvy.</p>
+      <H2>2. Posouzení vady a práva kupujícího</H2>
+      <p>Práva z vady se posuzují podle občanského zákoníku, povahy vady a informací sdělených kupujícímu před uzavřením smlouvy. Prodávající s kupujícím dohodne přiměřený způsob předání zboží k posouzení a následného vyřízení.</p>
 
-      <H2>3. Posouzení vady a práva kupujícího</H2>
-      <p>Práva z vady se posuzují podle právního postavení stran, povahy vady, okamžiku jejího projevení a informací, které byly kupujícímu sděleny před uzavřením smlouvy. Při spotřebitelském prodeji se uplatní zákonná práva z vadného plnění. U soukromého prodeje se použijí příslušná pravidla občanského zákoníku pro daný vztah.</p>
-
-      <H2>4. Stav sběratelských karet</H2>
+      <H2>3. Stav sběratelských karet</H2>
       <p>Stav „Mint“, „Near Mint“, „Excellent“ nebo „Použitá“ a konkrétní popis či fotografie pomáhají vymezit vlastnosti nabízené karty. Opotřebení nebo vada, která byla před koupí konkrétně a srozumitelně popsána a zohledněna v nabídce, se posuzuje s ohledem na tento popis. Samotné označení stavu však nevylučuje práva z jiné, nepopsané vady ani práva, která nelze smluvně omezit.</p>
 
-      <H2>5. Mimosoudní řešení spotřebitelských sporů</H2>
-      <p>Pokud spor vznikne mezi spotřebitelem a prodávajícím, který při prodeji jedná jako podnikatel, a nepodaří se jej vyřešit přímo, může spotřebitel podat návrh na mimosoudní řešení sporu u České obchodní inspekce. Informace jsou na <a href="https://coi.gov.cz/informace-o-adr/" target="_blank" rel="noreferrer" style={{ color: "#C9A227" }}>coi.gov.cz/informace-o-adr</a>.</p>
     </LegalPage>
   );
 }
