@@ -31,11 +31,10 @@ export default async function handler(req, res) {
     zip: str(rawPoint.zip, 20),
     country: str(rawPoint.country, 8),
   };
+  // Support existing checkout tabs while new orders arrange delivery individually.
   const shipping = b.shipping?.method === "packeta" && pickupPoint.id && pickupPoint.name
     ? { method: "packeta", pickupPoint }
-    : null;
-  if (!shipping)
-    return fail(res, 400, "invalid_shipping", "Vyber platné výdejní místo Zásilkovny.");
+    : { method: "individual" };
 
   if (b.termsAccepted !== true)
     return fail(res, 400, "terms_not_accepted", "Je potřeba potvrdit obchodní podmínky.");
@@ -107,7 +106,9 @@ export default async function handler(req, res) {
       buyer.email ? `E-mail: ${buyer.email}` : null,
       buyer.address ? `Adresa: ${buyer.address}` : null,
       buyer.note ? `Poznámka: ${buyer.note}` : null,
-      `Doprava: Zásilkovna – ${pickupPoint.name}${pickupPoint.street ? `, ${pickupPoint.street}` : ""}${pickupPoint.city ? `, ${pickupPoint.city}` : ""}${pickupPoint.zip ? ` ${pickupPoint.zip}` : ""} (ID ${pickupPoint.id})`,
+      shipping.method === "packeta"
+        ? `Doprava: Zásilkovna – ${pickupPoint.name}${pickupPoint.street ? `, ${pickupPoint.street}` : ""}${pickupPoint.city ? `, ${pickupPoint.city}` : ""}${pickupPoint.zip ? ` ${pickupPoint.zip}` : ""} (ID ${pickupPoint.id})`
+        : "Doprava: způsob a cena se domluví individuálně.",
       "Cena dopravy bude potvrzena před uzavřením smlouvy.",
       "",
       "Karty:",
@@ -144,7 +145,9 @@ export default async function handler(req, res) {
           ]
         : []),
       "",
-      `Výdejní místo Zásilkovny: ${pickupPoint.name}${pickupPoint.street ? `, ${pickupPoint.street}` : ""}${pickupPoint.city ? `, ${pickupPoint.city}` : ""}${pickupPoint.zip ? ` ${pickupPoint.zip}` : ""} (ID ${pickupPoint.id})`,
+      ...(shipping.method === "packeta"
+        ? [`Výdejní místo Zásilkovny: ${pickupPoint.name}${pickupPoint.street ? `, ${pickupPoint.street}` : ""}${pickupPoint.city ? `, ${pickupPoint.city}` : ""}${pickupPoint.zip ? ` ${pickupPoint.zip}` : ""} (ID ${pickupPoint.id})`]
+        : ["Způsob a cena dopravy se domluví individuálně."]),
       buyer.address ? `Dodací adresa: ${buyer.address}` : null,
       "",
       "Děkujeme za nákup.",
