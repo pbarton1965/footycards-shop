@@ -1358,7 +1358,7 @@ function TermsView() {
       <p>Je-li u objednávky zobrazen QR kód, lze zaplatit bankovním převodem podle uvedených údajů. Není-li QR platba dostupná, prodávající s kupujícím dohodne jiný způsob platby. Údaje k platbě a variabilní symbol musí odpovídat konkrétní objednávce.</p>
 
       <H2>5. Vrácení zboží</H2>
-      <p>Jde o soukromý prodej sběratele mimo podnikatelskou činnost. Zákonné právo spotřebitele odstoupit bez udání důvodu do 14 dnů, které se vztahuje na smlouvy uzavřené s podnikatelem, se na tento prodej mezi soukromými osobami neuplatní. Pokud si kupující přeje zboží vrátit, může prodávající vrácení přijmout po předchozí dohodě; bez takové dohody nárok na vrácení bez udání důvodu nevzniká. Tím nejsou dotčena práva z vad podle občanského zákoníku.
+      <p>Jde o soukromý prodej sběratele mimo podnikatelskou činnost. Zákonné právo spotřebitele odstoupit bez udání důvodu do 14 dnů, které se vztahuje na smlouvy uzavřené s podnikatelem, se na tento prodej mezi soukromými osobami neuplatní. Pokud si kupující přeje zboží vrátit, může prodávající vrácení přijmout po předchozí dohodě; bez takové dohody nárok na vrácení bez udání důvodu nevzniká. Tím nejsou dotčena práva z vad podle občanského zákoníku.</p>
 
       <H2>6. Práva z vadného plnění a reklamace</H2>
       <p>Vadu nebo nesoulad karty s jejím popisem může kupující oznámit na {SELLER.email}. Uvede číslo objednávky, kartu a popis problému; fotografie může pomoci věc posoudit. Práva kupujícího a způsob vyřízení se řídí právními předpisy a postavením stran. Uvedený stav karty ani její běžné opotřebení samo o sobě nevylučuje práva z vady, která nebyla v popisu uvedena nebo kterou nelze smluvně vyloučit.</p>
