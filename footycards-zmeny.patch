@@ -1,0 +1,4718 @@
+From 03b7581f98ea6bff326af6a1c260d2d5eee1ca40 Mon Sep 17 00:00:00 2001
+From: x <x@x>
+Date: Sat, 12 Dec 2026 07:57:32 +0000
+Subject: [PATCH] =?UTF-8?q?=C3=9Aklid=20repozit=C3=A1=C5=99e,=20odkazy=20n?=
+ =?UTF-8?q?a=20karty=20/karta/<id>,=20n=C3=A1hledy=20pro=20sd=C3=ADlen?=
+ =?UTF-8?q?=C3=AD?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ download => .gitignore |    0
+ App.jsx                | 1509 -------------------------
+ api/karta.js           |   46 +
+ auth.js                |   34 -
+ cards.js               |  108 --
+ env.js                 |   15 -
+ image.js               |   22 -
+ index.html             |    6 +
+ login.js               |   15 -
+ main.jsx               |    9 -
+ notify-test.js         |   56 -
+ notify.js              |   84 --
+ order.js               |  102 --
+ orders.js              |   35 -
+ package-lock.json      | 2400 ++++++++++++++++++++++++++++++++++++++++
+ payment.js             |   32 -
+ redis.js               |   29 -
+ src/App.jsx            |   15 +-
+ util.js                |   16 -
+ vercel.json            |    3 +
+ 20 files changed, 2468 insertions(+), 2068 deletions(-)
+ rename download => .gitignore (100%)
+ delete mode 100644 App.jsx
+ create mode 100644 api/karta.js
+ delete mode 100644 auth.js
+ delete mode 100644 cards.js
+ delete mode 100644 env.js
+ delete mode 100644 image.js
+ delete mode 100644 login.js
+ delete mode 100644 main.jsx
+ delete mode 100644 notify-test.js
+ delete mode 100644 notify.js
+ delete mode 100644 order.js
+ delete mode 100644 orders.js
+ create mode 100644 package-lock.json
+ delete mode 100644 payment.js
+ delete mode 100644 redis.js
+ delete mode 100644 util.js
+ create mode 100644 vercel.json
+
+diff --git a/download b/.gitignore
+similarity index 100%
+rename from download
+rename to .gitignore
+diff --git a/App.jsx b/App.jsx
+deleted file mode 100644
+index efe8b9b..0000000
+--- a/App.jsx
++++ /dev/null
+@@ -1,1509 +0,0 @@
+-import { useState, useEffect, useMemo, useRef } from "react";
+-import QRCode from "qrcode";
+-import {
+-  ShoppingCart, Search, Plus, Trash2, Sparkles, LayoutGrid,
+-  BarChart3, Minus, X, PackagePlus, Wand2, Coins, ClipboardList, User2, CheckCircle2,
+-  Pencil, Check, LogOut, Lock, RefreshCw, RotateCw, Instagram, Facebook
+-} from "lucide-react";
+-import {
+-  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer
+-} from "recharts";import FlipCard from "./FlipCard.jsx";
+-
+-// ---------- constants ----------
+-
+-const ACCENT = { tint: "#C9A227", glow: "rgba(201,162,39,0.5)" };
+-const CONDITIONS = ["Mint", "Near Mint", "Excellent", "Použitá"];
+-const EMPTY_BUYER = { name: "", phone: "", email: "", address: "", note: "" };
+-
+-const CZK = (n) => Number(n).toLocaleString("cs-CZ") + " Kč";
+-const SHOP_EMAIL = "pbartonvozice@seznam.cz";
+-// TODO: doplň skutečné údaje prodejce — zobrazují se v Obchodních podmínkách a GDPR
+-const SELLER = {
+-  name: "[Tvé jméno a příjmení]",
+-  address: "[Ulice, číslo, město, PSČ]",
+-  ico: "[IČO — pokud máš]",
+-  email: SHOP_EMAIL,
+-  note: "Prodej jako soukromá osoba (bez IČO) — nejde o podnikatelskou činnost.",
+-};
+-
+-// Odkazy na sociální sítě v patičce obchodu. Další přidáš jako nový řádek {label, handle, url, icon}.
+-const SOCIAL = [
+-  { label: "Instagram", handle: "@footycardscz", url: "https://www.instagram.com/footycardscz/", icon: Instagram },
+-  { label: "Facebook", url: "https://www.facebook.com/profile.php?id=100014208840855", icon: Facebook },
+-];
+-
+-// ---------- local storage (jen košík, údaje kupujícího a vlastní objednávky v tomto zařízení) ----------
+-
+-async function loadKey(key, fallback) {
+-  try {
+-    const raw = localStorage.getItem(key);
+-    return raw !== null ? JSON.parse(raw) : fallback;
+-  } catch {
+-    return fallback;
+-  }
+-}
+-async function saveKey(key, value) {
+-  try {
+-    localStorage.setItem(key, JSON.stringify(value));
+-  } catch {
+-    /* best effort, e.g. storage full or disabled */
+-  }
+-}
+-
+-// ---------- komunikace se serverem ----------
+-
+-const getAdminPw = () => { try { return sessionStorage.getItem("fc-admin") || ""; } catch { return ""; } };
+-const setAdminPw = (pw) => { try { sessionStorage.setItem("fc-admin", pw); } catch { /* ignore */ } };
+-const clearAdminPw = () => { try { sessionStorage.removeItem("fc-admin"); } catch { /* ignore */ } };
+-
+-async function api(path, { method = "GET", body } = {}) {
+-  const headers = {};
+-  if (body !== undefined) headers["Content-Type"] = "application/json";
+-  if (/^\/api\/(cards|orders|login|notify-test)/.test(path)) {
+-    const pw = getAdminPw();
+-    if (pw) headers["x-admin-password"] = pw;
+-  }
+-  const r = await fetch(path, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
+-  let data = null;
+-  try { data = await r.json(); } catch { /* ne-JSON odpověď */ }
+-  if (!r.ok) {
+-    const e = new Error(data?.message || `Chyba serveru (${r.status})`);
+-    e.status = r.status;
+-    e.code = data?.error;
+-    throw e;
+-  }
+-  return data;
+-}
+-
+-// ---------- obrázky ----------
+-
+-const MAX_SIDE = 800;        // delší strana obrázku po zmenšení (px)
+-const MAX_DATAURL = 330000;  // největší povolená velikost jedné strany (znaků); server povoluje 450 000
+-
+-// adresa obrázku karty: čerstvě vybraný (dataURL) nebo ze serveru; v=… obejde starou mezipaměť
+-function imgUrl(card, side) {
+-  if (side === "back") {
+-    return card.imageBack || (card.hasBack ? `/api/image?id=${card.id}&side=back&v=${card.imgv || 0}` : null);
+-  }
+-  return card.image || (card.hasImage ? `/api/image?id=${card.id}&v=${card.imgv || 0}` : null);
+-}
+-
+-// vybraný soubor -> zmenšený JPEG (dataURL), poměr stran zůstává, fotka se neořezává
+-function imageFileToJpeg(file) {
+-  return new Promise((resolve, reject) => {
+-    if (!file) return reject(new Error("Nebyl vybrán žádný soubor."));
+-    if (file.size > 25 * 1024 * 1024) return reject(new Error("Soubor je moc velký (max 25 MB)."));
+-    const reader = new FileReader();
+-    reader.onerror = () => reject(new Error("Obrázek se nepodařilo načíst."));
+-    reader.onload = () => {
+-      const img = new Image();
+-      img.onerror = () => reject(new Error("Tohle není platný obrázek."));
+-      img.onload = () => {
+-        let scale = Math.min(1, MAX_SIDE / Math.max(img.width, img.height));
+-        for (let attempt = 0; attempt < 6; attempt++) {
+-          const w = Math.max(1, Math.round(img.width * scale));
+-          const h = Math.max(1, Math.round(img.height * scale));
+-          const canvas = document.createElement("canvas");
+-          canvas.width = w;
+-          canvas.height = h;
+-          const ctx = canvas.getContext("2d");
+-          ctx.fillStyle = "#12141C";
+-          ctx.fillRect(0, 0, w, h);
+-          ctx.drawImage(img, 0, 0, w, h);
+-          let q = 0.85;
+-          let url = canvas.toDataURL("image/jpeg", q);
+-          while (url.length > MAX_DATAURL && q > 0.45) { q -= 0.1; url = canvas.toDataURL("image/jpeg", q); }
+-          if (url.length <= MAX_DATAURL) return resolve(url);
+-          scale *= 0.8; // pořád moc velké -> zmenšit rozměry a zkusit znovu
+-        }
+-        reject(new Error("Obrázek se nepodařilo dostatečně zmenšit."));
+-      };
+-      img.src = reader.result;
+-    };
+-    reader.readAsDataURL(file);
+-  });
+-}
+-
+-// ---------- card face ----------
+-
+-// Karta v poměru stran 5:7 (jako skutečná sběratelská karta). Fotka se zobrazí celá, bez ořezu.
+-function CardFace({ card, size = "normal", onOpen }) {
+-  const r = ACCENT;
+-  const small = size === "small";
+-  const ref = useRef(null);
+-  const [tilt, setTilt] = useState({ x: 0, y: 0 });
+-  const [side, setSide] = useState("front");
+-
+-  function onMove(e) {
+-    const el = ref.current;
+-    if (!el || small) return;
+-    const rect = el.getBoundingClientRect();
+-    const px = (e.clientX - rect.left) / rect.width - 0.5;
+-    const py = (e.clientY - rect.top) / rect.height - 0.5;
+-    setTilt({ x: py * -8, y: px * 10 });
+-  }
+-  function onLeave() { setTilt({ x: 0, y: 0 }); }
+-
+-  const frontSrc = imgUrl(card, "front");
+-  const backSrc = imgUrl(card, "back");
+-  const shown = side === "back" && backSrc ? "back" : "front";
+-  const src = shown === "back" ? backSrc : frontSrc;
+-  const openable = Boolean(onOpen && src);
+-
+-  return (
+-    <div style={{ width: "100%" }}>
+-    <div
+-      ref={ref}
+-      onMouseMove={onMove}
+-      onMouseLeave={onLeave}
+-      onClick={openable ? onOpen : undefined}
+-      onKeyDown={openable ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(); } } : undefined}
+-      role={openable ? "button" : undefined}
+-      tabIndex={openable ? 0 : undefined}
+-      aria-label={openable ? `Zvětšit kartu ${card.name}` : undefined}
+-      style={{
+-        position: "relative",
+-        width: "100%",
+-        aspectRatio: "5 / 7",
+-        borderRadius: small ? 8 : 14,
+-        overflow: "hidden",
+-        background: "linear-gradient(155deg, #1B1E2A 0%, #12141C 60%)",
+-        border: `1px solid ${r.tint}55`,
+-        boxShadow: `0 12px 30px -12px ${r.glow}`,
+-        transform: `perspective(600px) rotateX(${tilt.x}deg) rotateY(${tilt.y}deg)`,
+-        transition: "transform 120ms ease-out",
+-        cursor: openable ? "zoom-in" : "default",
+-      }}
+-    >
+-      {src ? (
+-        <img
+-          key={src}
+-          src={src}
+-          alt={`${card.name || "Karta"} – ${shown === "back" ? "rub" : "líc"}`}
+-          style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "contain" }}
+-        />
+-      ) : (
+-        <>
+-          <div
+-            className="foil-sweep"
+-            style={{
+-              position: "absolute", inset: 0,
+-              background: `linear-gradient(115deg, transparent 30%, ${r.tint}33 45%, ${r.tint}88 50%, ${r.tint}33 55%, transparent 70%)`,
+-              backgroundSize: "250% 250%",
+-            }}
+-          />
+-          <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
+-            <div style={{
+-              width: small ? "50%" : "42%", aspectRatio: "1 / 1", borderRadius: "50%",
+-              border: `2px solid ${r.tint}`, display: "flex", alignItems: "center", justifyContent: "center",
+-              filter: `drop-shadow(0 0 14px ${r.glow})`,
+-            }}>
+-              <span style={{ fontFamily: "'Fraunces', serif", fontSize: small ? 14 : 34, fontWeight: 700, color: r.tint, opacity: 0.9 }}>
+-                {(card.name || "?").trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?"}
+-              </span>
+-            </div>
+-          </div>
+-        </>
+-      )}
+-
+-    </div>
+-    {!small && backSrc && (
+-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 8 }}>
+-        <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 11, color: "#8B92A6" }}>{shown === "back" ? "RUB" : "LÍC"}</span>
+-        <button
+-          type="button"
+-          aria-label="Otočit kartu"
+-          title={shown === "back" ? "Zobrazit líc" : "Zobrazit rub"}
+-          onClick={() => setSide(shown === "back" ? "front" : "back")}
+-          style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "transparent", border: "1px solid #C9A22766", color: "#C9A227", borderRadius: 8, padding: "5px 10px", fontSize: 12, cursor: "pointer" }}
+-        >
+-          <RotateCw size={13} /> Otočit
+-        </button>
+-      </div>
+-    )}
+-    </div>
+-  );
+-}
+-
+-// Zvětšený náhled karty: líc i rub vedle sebe
+-function CardModal({ card, onClose, onAdd }) {
+-  useEffect(() => {
+-    const onKey = (e) => { if (e.key === "Escape") onClose(); };
+-    window.addEventListener("keydown", onKey);
+-    return () => window.removeEventListener("keydown", onKey);
+-  }, [onClose]);
+-
+-    const sides = [["líc", imgUrl(card, "front")], ["rub", imgUrl(card, "back")]].filter(([, s]) => s);
+-    const frontSrc = imgUrl(card, "front");
+-    const backSrc = imgUrl(card, "back");
+- return (
+-    <div
+-      role="dialog"
+-      aria-modal="true"
+-      aria-label={card.name}
+-      onClick={onClose}
+-      style={{ position: "fixed", inset: 0, background: "rgba(8,9,13,0.88)", zIndex: 60, overflowY: "auto", display: "flex", alignItems: "flex-start", justifyContent: "center", padding: "24px 16px" }}
+-    >
+-      <div onClick={(e) => e.stopPropagation()} style={{ background: "#1B1E2A", border: "1px solid #2A2E3D", borderRadius: 16, padding: 20, width: "100%", maxWidth: 860, margin: "auto" }}>
+-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, marginBottom: 16 }}>
+-          <h2 style={{ fontFamily: "'Fraunces', serif", fontSize: 22, fontWeight: 600, margin: 0 }}>{card.name}</h2>
+-          <button onClick={onClose} aria-label="Zavřít" style={{ background: "transparent", border: "1px solid #2A2E3D", color: "#8B92A6", borderRadius: 8, width: 32, height: 32, cursor: "pointer", flexShrink: 0 }}>
+-            <X size={15} style={{ margin: "auto" }} />
+-          </button>
+-        </div>
+-        <div style={{ display: "flex", gap: 16, flexWrap: "wrap", justifyContent: "center", marginBottom: 16 }}>
+-          {sides.length === 0 ? (
+-            <div style={{ width: 240 }}><CardFace card={card} /></div>
+-          ) : sides.map(([label, src]) => (
+-            <figure key={label} style={{ margin: 0, flex: "1 1 280px", maxWidth: 380 }}>
+-              <img src={src} alt={`${card.name} – ${label}`} style={{ width: "100%", aspectRatio: "5 / 7", objectFit: "contain", background: "#12141C", borderRadius: 12, border: "1px solid #2A2E3D", display: "block" }} />
+-              <figcaption style={{ textAlign: "center", fontSize: 11.5, color: "#8B92A6", marginTop: 6, fontFamily: "'JetBrains Mono', monospace", textTransform: "uppercase" }}>{label}</figcaption>
+-            </figure>
+-          ))}
+-        </div>
+-        {card.description && <p style={{ fontSize: 14, color: "#C7CBD6", lineHeight: 1.6, margin: "0 0 14px" }}>{card.description}</p>}
+-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+-          <div>
+-            <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 18, color: "#C9A227" }}>{CZK(card.price)}</div>
+-            <div style={{ fontSize: 12, color: "#8B92A6" }}>{card.condition} · {card.qty > 0 ? `skladem ${card.qty}×` : "vyprodáno"}</div>
+-          </div>
+-          <button
+-            onClick={() => onAdd(card)}
+-            disabled={card.qty <= 0}
+-            style={{ display: "flex", alignItems: "center", gap: 8, background: card.qty > 0 ? "#C9A227" : "#2A2E3D", color: "#12141C", border: "none", borderRadius: 10, padding: "11px 18px", fontWeight: 600, fontSize: 14, cursor: card.qty > 0 ? "pointer" : "not-allowed" }}
+-          >
+-            <ShoppingCart size={15} /> Přidat do košíku
+-          </button>
+-        </div>
+-      </div>
+-    </div>
+-  );
+-}
+-
+-// ---------- main app ----------
+-
+-export default function FootyCardsApp() {
+-  const [cards, setCards] = useState(null);
+-  const [loadError, setLoadError] = useState("");
+-  const [admin, setAdmin] = useState(false);
+-  const [cart, setCart] = useState({});
+-  const [myOrders, setMyOrders] = useState([]);
+-  const [buyer, setBuyer] = useState(EMPTY_BUYER);
+-  const [view, setView] = useState("catalog");
+-  const [search, setSearch] = useState("");
+-  const [sortBy, setSortBy] = useState("name");
+-  const [toast, setToast] = useState(null);
+-  const [localReady, setLocalReady] = useState(false);
+-
+-  async function refreshCards() {
+-    try {
+-      const data = await api("/api/cards");
+-      setCards(data.cards);
+-      setAdmin(!!data.admin);
+-      setLoadError("");
+-      if (!data.admin) clearAdminPw();
+-    } catch (e) {
+-      setLoadError(e.message || "Nepodařilo se načíst nabídku.");
+-      setCards((c) => c ?? []);
+-    }
+-  }
+-
+-  useEffect(() => {
+-    (async () => {
+-      setCart(await loadKey("footycards-cart", {}));
+-      setBuyer(await loadKey("footycards-buyer", EMPTY_BUYER));
+-      setMyOrders(await loadKey("footycards-myorders", []));
+-      setLocalReady(true);
+-    })();
+-    refreshCards();
+-  }, []);
+-
+-  useEffect(() => { if (localReady) saveKey("footycards-cart", cart); }, [cart, localReady]);
+-  useEffect(() => { if (localReady) saveKey("footycards-buyer", buyer); }, [buyer, localReady]);
+-  useEffect(() => { if (localReady) saveKey("footycards-myorders", myOrders); }, [myOrders, localReady]);
+-
+-  // košík: zahodit karty, které už nejsou, a srovnat počty podle skladu
+-  useEffect(() => {
+-    if (!cards || !localReady || loadError) return;
+-    setCart((prev) => {
+-      const next = {};
+-      let changed = false;
+-      for (const [id, q] of Object.entries(prev)) {
+-        const c = cards.find((x) => x.id === id);
+-        if (!c || c.qty <= 0) { changed = true; continue; }
+-        const n = Math.min(q, c.qty);
+-        if (n !== q) changed = true;
+-        next[id] = n;
+-      }
+-      return changed ? next : prev;
+-    });
+-  }, [cards, localReady, loadError]);
+-
+-  function showToast(msg) {
+-    setToast(msg);
+-    setTimeout(() => setToast(null), 2600);
+-  }
+-
+-  const filtered = useMemo(() => {
+-    let list = cards || [];
+-    if (search.trim()) {
+-      const q = search.toLowerCase();
+-      list = list.filter((c) => c.name.toLowerCase().includes(q) || (c.description || "").toLowerCase().includes(q));
+-    }
+-    return [...list].sort((a, b) => {
+-      if (sortBy === "name") return a.name.localeCompare(b.name, "cs");
+-      if (sortBy === "price-asc") return a.price - b.price;
+-      if (sortBy === "price-desc") return b.price - a.price;
+-      return 0;
+-    });
+-  }, [cards, search, sortBy]);
+-
+-  function addToCart(card) {
+-    const inCart = cart[card.id] || 0;
+-    if (inCart >= card.qty) { showToast("Víc kusů není skladem"); return; }
+-    setCart({ ...cart, [card.id]: inCart + 1 });
+-    showToast(`${card.name} přidána do košíku`);
+-  }
+-  function changeCartQty(id, delta) {
+-    setCart((prev) => {
+-      const next = { ...prev };
+-      const card = (cards || []).find((c) => c.id === id);
+-      const nv = (next[id] || 0) + delta;
+-      if (nv <= 0) delete next[id];
+-      else next[id] = Math.min(nv, card ? card.qty : nv);
+-      return next;
+-    });
+-  }
+-  function removeFromCart(id) {
+-    setCart((prev) => { const n = { ...prev }; delete n[id]; return n; });
+-  }
+-
+-  const cartItems = useMemo(
+-    () => Object.entries(cart)
+-      .map(([id, qty]) => ({ card: (cards || []).find((c) => c.id === id), qty }))
+-      .filter((x) => x.card),
+-    [cart, cards]
+-  );
+-  const cartTotal = cartItems.reduce((s, x) => s + x.card.price * x.qty, 0);
+-  const cartCount = cartItems.reduce((s, x) => s + x.qty, 0);
+-
+-  async function placeOrder(buyerInfo) {
+-    if (cartItems.length === 0) return { ok: false, message: "Košík je prázdný." };
+-    try {
+-      const data = await api("/api/order", {
+-        method: "POST",
+-        body: { items: cartItems.map(({ card, qty }) => ({ id: card.id, qty })), buyer: buyerInfo, consent: true },
+-      });
+-      setMyOrders((prev) => [data.order, ...prev]);
+-      setCart({});
+-      setBuyer(buyerInfo);
+-      await refreshCards();
+-      showToast("Objednávka odeslána — níže najdeš platbu QR kódem");
+-      setView("orders");
+-      return { ok: true };
+-    } catch (e) {
+-      if (e.status === 409) await refreshCards();
+-      return { ok: false, message: e.message };
+-    }
+-  }
+-
+-  // ----- správa (jen po přihlášení) -----
+-  async function adminAction(fn, okMsg) {
+-    try {
+-      await fn();
+-      await refreshCards();
+-      if (okMsg) showToast(okMsg);
+-      return { ok: true };
+-    } catch (e) {
+-      if (e.status === 401) { clearAdminPw(); setAdmin(false); }
+-      return { ok: false, message: e.message };
+-    }
+-  }
+-  async function addCard(card) {
+-    const r = await adminAction(() => api("/api/cards", { method: "POST", body: card }), "Karta přidána do nabídky");
+-    if (r.ok) setView("catalog");
+-    return r;
+-  }
+-  const updateCard = (id, patch) => adminAction(() => api("/api/cards", { method: "PATCH", body: { id, ...patch } }), "Uloženo");
+-  const deleteCard = (id) => adminAction(() => api(`/api/cards?id=${id}`, { method: "DELETE" }), "Karta smazána");
+-
+-  async function login(pw) {
+-    setAdminPw(pw);
+-    try {
+-      await api("/api/login", { method: "POST" });
+-      await refreshCards();
+-      setView("catalog");
+-      showToast("Přihlášen jako správce");
+-      return { ok: true };
+-    } catch (e) {
+-      clearAdminPw();
+-      return { ok: false, message: e.message };
+-    }
+-  }
+-  function logout() {
+-    clearAdminPw();
+-    setAdmin(false);
+-    refreshCards();
+-    setView("catalog");
+-  }
+-
+-  const totalValue = useMemo(() => (cards || []).reduce((s, c) => s + c.price * c.qty, 0), [cards]);
+-  const totalCards = useMemo(() => (cards || []).reduce((s, c) => s + c.qty, 0), [cards]);
+-  const topCards = useMemo(() => [...(cards || [])].sort((a, b) => b.price - a.price).slice(0, 5), [cards]);
+-
+-  if (cards === null) {
+-    return (
+-      <div style={{ minHeight: "100vh", background: "#12141C", display: "flex", alignItems: "center", justifyContent: "center", color: "#8B92A6", fontFamily: "'JetBrains Mono', monospace" }}>
+-        Načítám nabídku…
+-      </div>
+-    );
+-  }
+-
+-  const ADMIN_VIEWS = ["sell", "adminorders", "dashboard"];
+-  const current = !admin && ADMIN_VIEWS.includes(view) ? "catalog" : view;
+-  const tabs = admin
+-    ? [
+-        { id: "catalog", label: "Katalog", icon: LayoutGrid },
+-        { id: "sell", label: "Přidat kartu", icon: PackagePlus },
+-        { id: "adminorders", label: "Objednávky", icon: ClipboardList },
+-        { id: "dashboard", label: "Hodnota sbírky", icon: BarChart3 },
+-      ]
+-    : [
+-        { id: "catalog", label: "Katalog", icon: LayoutGrid },
+-        { id: "orders", label: "Moje objednávky", icon: ClipboardList },
+-      ];
+-
+-  return (
+-    <div style={{ minHeight: "100vh", background: "#12141C", color: "#EDEAE0", fontFamily: "'Inter', sans-serif" }}>
+-      <style>{`
+-        @import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap');
+-        * { box-sizing: border-box; }
+-        .foil-sweep { animation: sweep 5s ease-in-out infinite; }
+-        @keyframes sweep {
+-          0% { background-position: 0% 0%; }
+-          50% { background-position: 100% 100%; }
+-          100% { background-position: 0% 0%; }
+-        }
+-        .navbtn { transition: color 150ms, background 150ms; cursor: pointer; }
+-        .navbtn:hover { color: #EDEAE0 !important; }
+-        .card-btn:hover { transform: translateY(-2px); }
+-        select, input, textarea { outline: none; }
+-        .sell-grid { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 40px; }
+-        .sell-preview { max-width: 280px; }
+-        @media (max-width: 720px) {
+-          .sell-grid { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+-          .hdr-nav { order: 3; flex: 1 1 100%; justify-content: center; }
+-          .hdr-row { padding: 12px 14px !important; gap: 10px !important; }
+-          .page-main { padding-left: 14px !important; padding-right: 14px !important; }
+-        }
+-        ::selection { background: #C9A22755; }
+-        @media (prefers-reduced-motion: reduce) {
+-          .foil-sweep { animation: none; }
+-        }
+-      `}</style>
+-
+-      {/* header */}
+-      <header style={{ borderBottom: "1px solid #23263380", position: "sticky", top: 0, background: "#12141Cee", backdropFilter: "blur(8px)", zIndex: 10 }}>
+-        <div className="hdr-row" style={{ maxWidth: 1180, margin: "0 auto", padding: "18px 24px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
+-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+-            <span style={{ fontSize: 22, color: "#C9A227" }}>⚽</span>
+-            <span style={{ fontFamily: "'Fraunces', serif", fontWeight: 700, fontSize: 21, letterSpacing: 0.3 }}>
+-              FootyCards<span style={{ color: "#C9A227" }}>cz</span>
+-            </span>
+-            {admin && (
+-              <span style={{ fontSize: 10.5, color: "#12141C", background: "#C9A227", borderRadius: 999, padding: "2px 8px", fontWeight: 700 }}>SPRÁVCE</span>
+-            )}
+-          </div>
+-          <nav className="hdr-nav" style={{ display: "flex", gap: 4, background: "#1B1E2A", borderRadius: 22, padding: 4, flexWrap: "wrap", justifyContent: "center" }}>
+-            {tabs.map((t) => (
+-              <button
+-                key={t.id}
+-                className="navbtn"
+-                onClick={() => setView(t.id)}
+-                style={{
+-                  display: "flex", alignItems: "center", gap: 6,
+-                  padding: "8px 14px", borderRadius: 999, border: "none",
+-                  background: current === t.id ? "#12141C" : "transparent",
+-                  color: current === t.id ? "#C9A227" : "#8B92A6",
+-                  fontSize: 13, fontWeight: 500, fontFamily: "'Inter', sans-serif",
+-                }}
+-              >
+-                <t.icon size={14} /> {t.label}
+-              </button>
+-            ))}
+-          </nav>
+-          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+-            {SOCIAL.map((s) => (
+-              <a
+-                key={s.label}
+-                href={s.url}
+-                target="_blank"
+-                rel="noopener noreferrer"
+-                aria-label={s.handle ? `${s.label} ${s.handle}` : s.label}
+-                title={s.handle ? `${s.label} ${s.handle}` : s.label}
+-                className="navbtn"
+-                style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 38, height: 38, borderRadius: 10, border: "1px solid #2A2E3D", color: "#C7CBD6" }}
+-              >
+-                <s.icon size={17} />
+-              </a>
+-            ))}
+-            {admin && (
+-              <button onClick={logout} className="navbtn" title="Odhlásit správce"
+-                style={{ display: "flex", alignItems: "center", gap: 6, padding: "9px 12px", borderRadius: 10, border: "1px solid #2A2E3D", background: "transparent", color: "#8B92A6", fontSize: 12.5 }}>
+-                <LogOut size={14} /> Odhlásit
+-              </button>
+-            )}
+-            <button
+-              onClick={() => setView("cart")}
+-              className="navbtn"
+-              style={{
+-                display: "flex", alignItems: "center", gap: 8, padding: "9px 16px",
+-                borderRadius: 10, border: "1px solid #C9A22755",
+-                background: current === "cart" ? "#C9A22722" : "transparent",
+-                color: "#EDEAE0", fontSize: 13, fontWeight: 500,
+-              }}
+-            >
+-              <ShoppingCart size={15} color="#C9A227" />
+-              Košík {cartCount > 0 && <span style={{ background: "#C9A227", color: "#12141C", borderRadius: 999, fontSize: 11, padding: "1px 7px", fontWeight: 700 }}>{cartCount}</span>}
+-            </button>
+-          </div>
+-        </div>
+-      </header>
+-
+-      <main className="page-main" style={{ maxWidth: 1180, margin: "0 auto", padding: "28px 24px 80px" }}>
+-        {current === "catalog" && (
+-          <CatalogView
+-            cards={filtered}
+-            admin={admin}
+-            loadError={loadError}
+-            onRetry={refreshCards}
+-            search={search} setSearch={setSearch}
+-            sortBy={sortBy} setSortBy={setSortBy}
+-            addToCart={addToCart}
+-            onUpdate={updateCard}
+-            onDelete={deleteCard}
+-          />
+-        )}
+-        {current === "cart" && (
+-          <CartView items={cartItems} total={cartTotal} onQty={changeCartQty} onRemove={removeFromCart} onPlaceOrder={placeOrder} onBack={() => setView("catalog")} initialBuyer={buyer} onNavigate={setView} />
+-        )}
+-        {current === "sell" && <SellView onAdd={addCard} />}
+-        {current === "orders" && <OrdersView orders={myOrders} />}
+-        {current === "adminorders" && (
+-          <AdminOrdersView
+-            showToast={showToast}
+-            refreshCards={refreshCards}
+-            onUnauthorized={() => { clearAdminPw(); setAdmin(false); }}
+-          />
+-        )}
+-        {current === "login" && <LoginView admin={admin} onLogin={login} onLogout={logout} />}
+-        {current === "terms" && <TermsView />}
+-        {current === "privacy" && <PrivacyView />}
+-        {current === "complaints" && <ComplaintsView />}
+-        {current === "dashboard" && (
+-          <DashboardView totalValue={totalValue} totalCards={totalCards} topCards={topCards} />
+-        )}
+-      </main>
+-
+-      <footer style={{ borderTop: "1px solid #23263380", padding: "20px 24px 40px" }}>
+-        {SOCIAL.length > 0 && (
+-          <div style={{ maxWidth: 1180, margin: "0 auto 16px", display: "flex", gap: 12, flexWrap: "wrap", justifyContent: "center" }}>
+-            {SOCIAL.map((s) => (
+-              <a
+-                key={s.label}
+-                href={s.url}
+-                target="_blank"
+-                rel="noopener noreferrer"
+-                aria-label={s.handle ? `${s.label} ${s.handle}` : s.label}
+-                style={{ display: "inline-flex", alignItems: "center", gap: 8, color: "#C9A227", border: "1px solid #C9A22744", borderRadius: 999, padding: "8px 16px", fontSize: 13.5, textDecoration: "none" }}
+-              >
+-                <s.icon size={16} /> {s.handle || s.label}
+-              </a>
+-            ))}
+-          </div>
+-        )}
+-        <div style={{ maxWidth: 1180, margin: "0 auto", display: "flex", gap: 18, flexWrap: "wrap", justifyContent: "center" }}>
+-          {[
+-            { id: "terms", label: "Obchodní podmínky" },
+-            { id: "privacy", label: "Ochrana osobních údajů" },
+-            { id: "complaints", label: "Reklamační řád" },
+-          ].map((l) => (
+-            <button
+-              key={l.id}
+-              onClick={() => setView(l.id)}
+-              style={{ background: "none", border: "none", color: "#8B92A6", fontSize: 12.5, cursor: "pointer", textDecoration: "underline", textUnderlineOffset: 3 }}
+-            >
+-              {l.label}
+-            </button>
+-          ))}
+-          <button
+-            onClick={() => setView("login")}
+-            style={{ background: "none", border: "none", color: "#4b5163", fontSize: 12, cursor: "pointer", display: "flex", alignItems: "center", gap: 4 }}
+-          >
+-            <Lock size={11} /> Správce
+-          </button>
+-          <div style={{ flex: "1 1 100%", textAlign: "center", fontSize: 11, color: "#4b5163" }}>
+-            verze z {typeof __BUILD_DATE__ !== "undefined" ? __BUILD_DATE__ : "vývojová"}
+-          </div>
+-        </div>
+-      </footer>
+-
+-      {toast && (
+-        <div style={{
+-          position: "fixed", bottom: 24, left: "50%", transform: "translateX(-50%)",
+-          background: "#1B1E2A", border: "1px solid #C9A22755", color: "#EDEAE0",
+-          padding: "10px 20px", borderRadius: 10, fontSize: 13, boxShadow: "0 10px 30px -8px rgba(0,0,0,0.6)",
+-          display: "flex", alignItems: "center", gap: 8, zIndex: 50,
+-        }}>
+-          <Sparkles size={14} color="#C9A227" /> {toast}
+-        </div>
+-      )}
+-    </div>
+-  );
+-}
+-
+-// ---------- catalog ----------
+-
+-function AdminCardControls({ card, onUpdate, onDelete }) {
+-  const [mode, setMode] = useState("idle"); // idle | edit | confirm
+-  const [price, setPrice] = useState(String(card.price));
+-  const [qty, setQty] = useState(String(card.qty));
+-  const [front, setFront] = useState(null);
+-  const [back, setBack] = useState(null);
+-  const [dropBack, setDropBack] = useState(false);
+-  const [msg, setMsg] = useState("");
+-  const inp = { width: 70, background: "#12141C", color: "#EDEAE0", border: "1px solid #2A2E3D", borderRadius: 6, padding: "5px 7px", fontSize: 12.5 };
+-  const btn = { height: 30, borderRadius: 8, border: "1px solid #2A2E3D", background: "transparent", color: "#8B92A6", cursor: "pointer", padding: "0 10px", fontSize: 12, display: "inline-flex", alignItems: "center", gap: 5 };
+-  const small = { fontSize: 11.5, color: "#8B92A6" };
+-
+-  async function pick(e, setter) {
+-    const file = e.target.files && e.target.files[0];
+-    e.target.value = "";
+-    if (!file) return;
+-    try {
+-      setter(await imageFileToJpeg(file));
+-      setMsg("");
+-    } catch (err) {
+-      setMsg(err.message);
+-    }
+-  }
+-  function cancel() {
+-    setMode("idle"); setFront(null); setBack(null); setDropBack(false); setMsg("");
+-    setPrice(String(card.price)); setQty(String(card.qty));
+-  }
+-  async function save() {
+-    const patch = { price: Number(price), qty: Number(qty) };
+-    if (front) patch.image = front;
+-    if (back) patch.imageBack = back;
+-    else if (dropBack) patch.imageBack = null;
+-    const r = await onUpdate(card.id, patch);
+-    if (r.ok) { setMode("idle"); setFront(null); setBack(null); setDropBack(false); setMsg(""); } else setMsg(r.message);
+-  }
+-  async function remove() {
+-    const r = await onDelete(card.id);
+-    if (!r.ok) { setMsg(r.message); setMode("idle"); }
+-  }
+-
+-  if (mode === "edit") {
+-    return (
+-      <div style={{ marginTop: 8, display: "grid", gap: 8 }}>
+-        <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+-          <input aria-label="Cena" style={inp} type="number" min="1" value={price} onChange={(e) => setPrice(e.target.value)} />
+-          <span style={small}>Kč</span>
+-          <input aria-label="Počet kusů" style={{ ...inp, width: 56 }} type="number" min="0" value={qty} onChange={(e) => setQty(e.target.value)} />
+-          <span style={small}>ks</span>
+-        </div>
+-        <div>
+-          <div style={small}>Vyměnit přední stranu {front && <span style={{ color: "#4FD1C5" }}>✓ vybráno</span>}</div>
+-          <input aria-label="Nová přední strana" type="file" accept="image/*" onChange={(e) => pick(e, setFront)} style={{ ...small, maxWidth: "100%" }} />
+-        </div>
+-        <div>
+-          <div style={small}>{card.hasBack ? "Vyměnit zadní stranu" : "Přidat zadní stranu"} {back && <span style={{ color: "#4FD1C5" }}>✓ vybráno</span>}</div>
+-          <input aria-label="Nová zadní strana" type="file" accept="image/*" onChange={(e) => { setDropBack(false); pick(e, setBack); }} style={{ ...small, maxWidth: "100%" }} />
+-          {card.hasBack && !back && (
+-            <button type="button" style={{ ...btn, marginTop: 6, color: dropBack ? "#E26D68" : "#8B92A6" }} onClick={() => setDropBack((v) => !v)}>
+-              {dropBack ? "Zadní strana bude odebrána (zrušit)" : "Odebrat zadní stranu"}
+-            </button>
+-          )}
+-        </div>
+-        <div style={{ display: "flex", gap: 6 }}>
+-          <button style={{ ...btn, background: "#C9A227", color: "#12141C", border: "none" }} onClick={save}><Check size={13} /> Uložit</button>
+-          <button style={btn} onClick={cancel}>Zrušit</button>
+-        </div>
+-        {msg && <div role="alert" style={{ fontSize: 11.5, color: "#E26D68" }}>{msg}</div>}
+-      </div>
+-    );
+-  }
+-  if (mode === "confirm") {
+-    return (
+-      <div style={{ marginTop: 8, display: "flex", gap: 6, alignItems: "center" }}>
+-        <span style={{ fontSize: 12, color: "#B3423E" }}>Smazat kartu?</span>
+-        <button style={{ ...btn, background: "#B3423E", color: "#fff", border: "none" }} onClick={remove}>Ano, smazat</button>
+-        <button style={btn} onClick={() => setMode("idle")}>Ne</button>
+-      </div>
+-    );
+-  }
+-  return (
+-    <div style={{ marginTop: 8, display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+-      <button style={btn} onClick={() => setMode("edit")}><Pencil size={12} /> Upravit</button>
+-      <button style={btn} onClick={() => setMode("confirm")} title="Odebrat z nabídky"><Trash2 size={12} /> Smazat</button>
+-      {msg && <div style={{ width: "100%", fontSize: 11.5, color: "#E26D68" }}>{msg}</div>}
+-    </div>
+-  );
+-}
+-
+-function CatalogView({ cards, admin, loadError, onRetry, search, setSearch, sortBy, setSortBy, addToCart, onUpdate, onDelete }) {
+-  const [detailId, setDetailId] = useState(null);
+-  const detail = detailId ? cards.find((x) => x.id === detailId) : null;
+-  const selectStyle = {
+-    background: "#1B1E2A", color: "#EDEAE0", border: "1px solid #2A2E3D",
+-    borderRadius: 8, padding: "8px 10px", fontSize: 13, fontFamily: "'Inter', sans-serif",
+-  };
+-  return (
+-    <div>
+-      <div style={{ marginBottom: 22 }}>
+-        <h1 style={{ fontFamily: "'Fraunces', serif", fontSize: 30, fontWeight: 600, margin: 0 }}>Nabídka karet</h1>
+-        {!loadError && <p style={{ color: "#8B92A6", fontSize: 14, margin: "6px 0 0" }}>{cards.length} karet odpovídá filtru</p>}
+-      </div>
+-
+-      {loadError && (
+-        <div role="alert" style={{ background: "#B3423E1A", border: "1px solid #B3423E66", borderRadius: 12, padding: 16, marginBottom: 22, fontSize: 14 }}>
+-          <div style={{ fontWeight: 600, marginBottom: 4 }}>Obchod je teď nedostupný</div>
+-          <div style={{ color: "#C7CBD6", fontSize: 13, marginBottom: 10 }}>Zkus to prosím za chvíli. <span style={{ color: "#8B92A6" }}>({loadError})</span></div>
+-          <button onClick={onRetry} style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "transparent", border: "1px solid #2A2E3D", color: "#EDEAE0", borderRadius: 8, padding: "7px 12px", fontSize: 12.5, cursor: "pointer" }}>
+-            <RefreshCw size={13} /> Zkusit znovu
+-          </button>
+-        </div>
+-      )}
+-
+-      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 24 }}>
+-        <div style={{ position: "relative", flex: "1 1 220px" }}>
+-          <Search size={15} color="#8B92A6" style={{ position: "absolute", left: 12, top: 11 }} />
+-          <input
+-            value={search} onChange={(e) => setSearch(e.target.value)}
+-            placeholder="Hledat kartu podle názvu nebo popisu…"
+-            style={{ ...selectStyle, width: "100%", paddingLeft: 34 }}
+-          />
+-        </div>
+-        <select style={selectStyle} value={sortBy} onChange={(e) => setSortBy(e.target.value)}>
+-          <option value="name">Řadit: dle názvu</option>
+-          <option value="price-asc">Cena vzestupně</option>
+-          <option value="price-desc">Cena sestupně</option>
+-        </select>
+-      </div>
+-
+-      {!loadError && cards.length === 0 ? (
+-        <div style={{ textAlign: "center", padding: "60px 0", color: "#8B92A6" }}>
+-          {admin ? "Zatím tu nejsou žádné karty. Přidej první v záložce „Přidat kartu“." : "Právě teď nejsou v nabídce žádné karty. Zkus to později."}
+-        </div>
+-      ) : (
+-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: 16 }}>
+-          {cards.map((card) => (
+-            <div key={card.id} className="card-btn" style={{ transition: "transform 150ms", opacity: card.qty <= 0 ? 0.55 : 1 }}>
+-              <CardFace card={card} onOpen={() => setDetailId(card.id)} />
+-              <div style={{ marginTop: 10 }}>
+-                <div style={{ fontFamily: "'Fraunces', serif", fontSize: 15, fontWeight: 600, lineHeight: 1.2 }}>{card.name}</div>
+-                {card.description && (
+-                  <div style={{ fontSize: 11.5, color: "#8B92A6", marginTop: 3, lineHeight: 1.4, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
+-                    {card.description}
+-                  </div>
+-                )}
+-              </div>
+-              <div style={{ marginTop: 8, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+-                <div>
+-                  <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 15, fontWeight: 500, color: "#C9A227" }}>
+-                    {CZK(card.price)}
+-                  </div>
+-                  <div style={{ fontSize: 11, color: "#8B92A6" }}>{card.condition} · <span>{card.qty > 0 ? `skladem ${card.qty}×` : "vyprodáno"}</span></div>
+-                </div>
+-                <button
+-                  onClick={() => addToCart(card)}
+-                  disabled={card.qty <= 0}
+-                  aria-label={`Přidat do košíku: ${card.name}`}
+-                  style={{ width: 32, height: 32, borderRadius: 8, border: "none", background: card.qty > 0 ? "#C9A227" : "#2A2E3D", color: "#12141C", cursor: card.qty > 0 ? "pointer" : "not-allowed", display: "flex", alignItems: "center", justifyContent: "center" }}
+-                >
+-                  <Plus size={15} />
+-                </button>
+-              </div>
+-              {admin && <AdminCardControls card={card} onUpdate={onUpdate} onDelete={onDelete} />}
+-            </div>
+-          ))}
+-        </div>
+-      )}
+-      {detail && <CardModal card={detail} onClose={() => setDetailId(null)} onAdd={addToCart} />}
+-    </div>
+-  );
+-}
+-
+-// ---------- cart ----------
+-
+-function CartView({ items, total, onQty, onRemove, onPlaceOrder, onBack, initialBuyer, onNavigate }) {
+-  const [buyer, setBuyer] = useState(initialBuyer || { name: "", phone: "", email: "", address: "", note: "" });
+-  const [agreed, setAgreed] = useState(false);
+-  const [busy, setBusy] = useState(false);
+-  const [error, setError] = useState("");
+-  const canOrder = items.length > 0 && buyer.name.trim().length > 0 && buyer.phone.trim().length > 0 && agreed;
+-
+-  async function submit() {
+-    if (!canOrder || busy) return;
+-    setBusy(true);
+-    setError("");
+-    const r = await onPlaceOrder(buyer);
+-    setBusy(false);
+-    if (!r.ok) setError(r.message);
+-  }
+-
+-  const inputStyle = {
+-    width: "100%", background: "#12141C", color: "#EDEAE0", border: "1px solid #2A2E3D",
+-    borderRadius: 8, padding: "9px 11px", fontSize: 13, fontFamily: "'Inter', sans-serif",
+-  };
+-  const label = { fontSize: 11.5, color: "#8B92A6", marginBottom: 5, display: "block" };
+-
+-  return (
+-    <div style={{ maxWidth: 640, margin: "0 auto" }}>
+-      <h1 style={{ fontFamily: "'Fraunces', serif", fontSize: 28, fontWeight: 600, marginBottom: 22 }}>Košík</h1>
+-      {error && (
+-        <div role="alert" style={{ background: "#B3423E1A", border: "1px solid #B3423E66", borderRadius: 10, padding: "10px 14px", marginBottom: 18, fontSize: 13, color: "#F0A9A5" }}>
+-          {error}
+-        </div>
+-      )}
+-      {items.length === 0 ? (
+-        <div style={{ textAlign: "center", padding: "50px 0", color: "#8B92A6" }}>
+-          Košík je prázdný.
+-          <div style={{ marginTop: 14 }}>
+-            <button onClick={onBack} style={{ background: "#1B1E2A", color: "#EDEAE0", border: "1px solid #2A2E3D", padding: "9px 18px", borderRadius: 8, cursor: "pointer" }}>
+-              Zpět do katalogu
+-            </button>
+-          </div>
+-        </div>
+-      ) : (
+-        <>
+-          <div style={{ display: "flex", flexDirection: "column", gap: 12, marginBottom: 24 }}>
+-            {items.map(({ card, qty }) => (
+-              <div key={card.id} style={{ display: "flex", gap: 14, alignItems: "center", background: "#1B1E2A", border: "1px solid #23263380", borderRadius: 12, padding: 12 }}>
+-                <div style={{ width: 60, flexShrink: 0 }}><CardFace card={card} size="small" /></div>
+-                <div style={{ flex: 1, minWidth: 0 }}>
+-                  <div style={{ fontWeight: 500, fontSize: 14 }}>{card.name}</div>
+-                  <div style={{ fontSize: 12, color: "#8B92A6" }}>{card.condition} · {CZK(card.price)} / ks</div>
+-                </div>
+-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+-                  <button onClick={() => onQty(card.id, -1)} style={{ width: 26, height: 26, borderRadius: 6, border: "1px solid #2A2E3D", background: "transparent", color: "#EDEAE0", cursor: "pointer" }}><Minus size={12} style={{ margin: "auto" }} /></button>
+-                  <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 13, width: 18, textAlign: "center" }}>{qty}</span>
+-                  <button onClick={() => onQty(card.id, 1)} style={{ width: 26, height: 26, borderRadius: 6, border: "1px solid #2A2E3D", background: "transparent", color: "#EDEAE0", cursor: "pointer" }}><Plus size={12} style={{ margin: "auto" }} /></button>
+-                </div>
+-                <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 14, width: 90, textAlign: "right", color: "#C9A227" }}>
+-                  {CZK(card.price * qty)}
+-                </div>
+-                <button onClick={() => onRemove(card.id)} style={{ background: "transparent", border: "none", color: "#8B92A6", cursor: "pointer" }}><X size={16} /></button>
+-              </div>
+-            ))}
+-          </div>
+-
+-          <div style={{ background: "#1B1E2A", border: "1px solid #23263380", borderRadius: 12, padding: 16, marginBottom: 20 }}>
+-            <h3 style={{ fontFamily: "'Fraunces', serif", fontSize: 15, fontWeight: 600, margin: "0 0 14px", display: "flex", alignItems: "center", gap: 8 }}>
+-              <User2 size={15} color="#C9A227" /> Údaje kupujícího
+-            </h3>
+-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 12 }}>
+-              <div>
+-                <label style={label}>Jméno a příjmení *</label>
+-                <input style={inputStyle} value={buyer.name} onChange={(e) => setBuyer({ ...buyer, name: e.target.value })} placeholder="Jan Novák" />
+-              </div>
+-              <div>
+-                <label style={label}>Telefon *</label>
+-                <input style={inputStyle} value={buyer.phone} onChange={(e) => setBuyer({ ...buyer, phone: e.target.value })} placeholder="+420 601 234 567" />
+-              </div>
+-            </div>
+-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 12 }}>
+-              <div>
+-                <label style={label}>E-mail</label>
+-                <input style={inputStyle} value={buyer.email} onChange={(e) => setBuyer({ ...buyer, email: e.target.value })} placeholder="jan@email.cz" />
+-              </div>
+-              <div>
+-                <label style={label}>Adresa pro zaslání</label>
+-                <input style={inputStyle} value={buyer.address} onChange={(e) => setBuyer({ ...buyer, address: e.target.value })} placeholder="Ulice 12, Praha" />
+-              </div>
+-            </div>
+-            <div>
+-              <label style={label}>Poznámka</label>
+-              <input style={inputStyle} value={buyer.note} onChange={(e) => setBuyer({ ...buyer, note: e.target.value })} placeholder="např. preferovaný způsob platby" />
+-            </div>
+-            <div style={{ fontSize: 11, color: "#8B92A6", marginTop: 8 }}>* povinné údaje</div>
+-          </div>
+-
+-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: "1px solid #23263380", paddingTop: 18 }}>
+-            <span style={{ color: "#8B92A6", fontSize: 14 }}>Celkem</span>
+-            <span style={{ fontFamily: "'Fraunces', serif", fontSize: 24, fontWeight: 600, color: "#C9A227" }}>{CZK(total)}</span>
+-          </div>
+-          <div style={{ display: "flex", alignItems: "flex-start", gap: 10, marginTop: 18 }}>
+-            <input
+-              type="checkbox"
+-              id="agree"
+-              checked={agreed}
+-              onChange={(e) => setAgreed(e.target.checked)}
+-              style={{ marginTop: 3, width: 16, height: 16, accentColor: "#C9A227", flexShrink: 0 }}
+-            />
+-            <label htmlFor="agree" style={{ fontSize: 12.5, color: "#C7CBD6", lineHeight: 1.5 }}>
+-              Souhlasím s{" "}
+-              <button type="button" onClick={() => onNavigate("terms")} style={{ background: "none", border: "none", padding: 0, color: "#C9A227", textDecoration: "underline", cursor: "pointer", fontSize: "inherit" }}>obchodními podmínkami</button>
+-              {" "}a{" "}
+-              <button type="button" onClick={() => onNavigate("privacy")} style={{ background: "none", border: "none", padding: 0, color: "#C9A227", textDecoration: "underline", cursor: "pointer", fontSize: "inherit" }}>zpracováním osobních údajů</button>.
+-            </label>
+-          </div>
+-          <button
+-            onClick={submit}
+-            disabled={!canOrder || busy}
+-            style={{
+-              marginTop: 12, width: "100%", padding: "13px", borderRadius: 10, border: "none",
+-              background: canOrder ? "#C9A227" : "#2A2E3D",
+-              color: canOrder ? "#12141C" : "#6b7280",
+-              fontWeight: 600, fontSize: 14, cursor: canOrder ? "pointer" : "not-allowed",
+-            }}
+-          >
+-            {busy ? "Odesílám…" : "Odeslat objednávku"}
+-          </button>
+-          {!canOrder && (
+-            <div style={{ fontSize: 12, color: "#8B92A6", marginTop: 8, textAlign: "center" }}>
+-              {!agreed ? "Potvrď prosím souhlas s podmínkami." : "Vyplň prosím jméno a telefon."}
+-            </div>
+-          )}
+-        </>
+-      )}
+-    </div>
+-  );
+-}
+-
+-// ---------- orders ----------
+-
+-function PaymentBox({ payment }) {
+-  const [qr, setQr] = useState("");
+-  useEffect(() => {
+-    let alive = true;
+-    QRCode.toDataURL(payment.spd, { width: 240, margin: 1, errorCorrectionLevel: "M" })
+-      .then((url) => { if (alive) setQr(url); })
+-      .catch(() => {});
+-    return () => { alive = false; };
+-  }, [payment.spd]);
+-
+-  const row = { display: "flex", justifyContent: "space-between", gap: 12, fontSize: 12.5, padding: "3px 0" };
+-  const mono = { fontFamily: "'JetBrains Mono', monospace", color: "#EDEAE0" };
+-  return (
+-    <div style={{ background: "#12141C", border: "1px solid #C9A22744", borderRadius: 10, padding: 14, marginBottom: 14 }}>
+-      <div style={{ fontFamily: "'Fraunces', serif", fontSize: 14, fontWeight: 600, color: "#C9A227", marginBottom: 10 }}>
+-        Zaplatit QR kódem
+-      </div>
+-      <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "center" }}>
+-        <div style={{ background: "#fff", padding: 8, borderRadius: 8, width: 164, height: 164, flexShrink: 0 }}>
+-          {qr && <img src={qr} alt="QR platba" style={{ width: "100%", height: "100%" }} />}
+-        </div>
+-        <div style={{ flex: "1 1 200px", minWidth: 0 }}>
+-          <div style={row}><span style={{ color: "#8B92A6" }}>Částka</span><span style={mono}>{CZK(payment.amount)}</span></div>
+-          <div style={row}><span style={{ color: "#8B92A6" }}>Účet</span><span style={mono}>{payment.account}</span></div>
+-          <div style={row}><span style={{ color: "#8B92A6" }}>Var. symbol</span><span style={mono}>{payment.vs}</span></div>
+-          <div style={{ fontSize: 11, color: "#8B92A6", marginTop: 8, lineHeight: 1.5 }}>
+-            V bankovní aplikaci zvol „Platba QR kódem" a naskenuj kód. Na mobilu otevři bankovní aplikaci, kód ulož jako snímek obrazovky a načti ho z galerie.
+-          </div>
+-        </div>
+-      </div>
+-    </div>
+-  );
+-}
+-
+-function OrderCard({ order: o, admin = false, onCancel }) {
+-  const [confirm, setConfirm] = useState(false);
+-  const btn = { borderRadius: 8, border: "1px solid #2A2E3D", background: "transparent", color: "#8B92A6", cursor: "pointer", padding: "7px 12px", fontSize: 12.5 };
+-  const badge = (ok, label) => (
+-    <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11.5, color: ok ? "#4FD1C5" : "#8B92A6", background: ok ? "#4FD1C51A" : "#8B92A61A", border: `1px solid ${ok ? "#4FD1C555" : "#8B92A655"}`, borderRadius: 999, padding: "3px 10px" }}>
+-      {ok && <CheckCircle2 size={12} />} {label}
+-    </span>
+-  );
+-  return (
+-    <div style={{ background: "#1B1E2A", border: "1px solid #23263380", borderRadius: 12, padding: 16 }}>
+-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 10 }}>
+-        <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 12, color: "#8B92A6" }}>
+-          #{o.id} · {new Date(o.date).toLocaleString("cs-CZ")}
+-        </span>
+-        <span style={{ fontFamily: "'Fraunces', serif", fontSize: 17, fontWeight: 600, color: "#C9A227" }}>{CZK(o.total)}</span>
+-      </div>
+-      {admin && o.notify && (() => {
+-        const st = (v) => (v === true || v === "ok" ? "ok" : v === "off" || v == null ? "off" : "error");
+-        const t = st(o.notify.telegram);
+-        const m = st(o.notify.email);
+-        return (
+-          <div style={{ marginBottom: 12 }}>
+-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+-              {t === "ok" && badge(true, "Telegram odeslán")}
+-              {t === "error" && badge(false, "Telegram selhal")}
+-              {t === "off" && badge(false, "Telegram není nastavený")}
+-              {m === "ok" && badge(true, "E-mail odeslán")}
+-              {m === "error" && badge(false, "E-mail selhal")}
+-            </div>
+-            {t !== "ok" && o.notify.telegramNote && (
+-              <div style={{ fontSize: 12, color: "#E26D68", marginTop: 6, lineHeight: 1.5 }}>{o.notify.telegramNote}</div>
+-            )}
+-            {m === "error" && o.notify.emailNote && (
+-              <div style={{ fontSize: 12, color: "#E26D68", marginTop: 6, lineHeight: 1.5 }}>{o.notify.emailNote}</div>
+-            )}
+-          </div>
+-        );
+-      })()}
+-      {o.buyer && (
+-        <div style={{ fontSize: 12.5, color: "#EDEAE0", background: "#12141C", border: "1px solid #23263380", borderRadius: 8, padding: "8px 10px", marginBottom: 12 }}>
+-          <div style={{ fontWeight: 600 }}>{o.buyer.name}</div>
+-          <div style={{ color: "#8B92A6" }}>
+-            {admin ? <a href={`tel:${o.buyer.phone}`} style={{ color: "#C9A227" }}>{o.buyer.phone}</a> : o.buyer.phone}
+-            {o.buyer.email ? ` · ${o.buyer.email}` : ""}
+-          </div>
+-          {o.buyer.address && <div style={{ color: "#8B92A6" }}>{o.buyer.address}</div>}
+-          {o.buyer.note && <div style={{ color: "#8B92A6", fontStyle: "italic" }}>{o.buyer.note}</div>}
+-        </div>
+-      )}
+-      <div style={{ display: "grid", gap: 4, marginBottom: 14 }}>
+-        {o.items.map((i, idx) => (
+-          <div key={idx} style={{ display: "flex", justifyContent: "space-between", fontSize: 13, color: "#EDEAE0" }}>
+-            <span>{i.qty}× {i.name}</span>
+-            <span style={{ fontFamily: "'JetBrains Mono', monospace", color: "#8B92A6" }}>{CZK(i.price * i.qty)}</span>
+-          </div>
+-        ))}
+-      </div>
+-      {o.payment && !admin && <PaymentBox payment={o.payment} />}
+-      {admin && o.payment && (
+-        <div style={{ fontSize: 12, color: "#8B92A6", marginBottom: 12 }}>Variabilní symbol platby: <span style={{ fontFamily: "'JetBrains Mono', monospace", color: "#EDEAE0" }}>{o.payment.vs}</span></div>
+-      )}
+-      {!o.payment && !admin && (
+-        <div style={{ fontSize: 12.5, color: "#8B92A6" }}>Platbu a doručení s tebou prodejce domluví na uvedeném telefonu.</div>
+-      )}
+-      {admin && (
+-        confirm ? (
+-          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+-            <span style={{ fontSize: 12.5, color: "#E26D68" }}>Opravdu zrušit a vrátit karty na sklad?</span>
+-            <button style={{ ...btn, background: "#B3423E", color: "#fff", border: "none" }} onClick={() => onCancel(o.id)}>Ano, zrušit</button>
+-            <button style={btn} onClick={() => setConfirm(false)}>Ne</button>
+-          </div>
+-        ) : (
+-          <button style={btn} onClick={() => setConfirm(true)}>Zrušit objednávku (vrátit na sklad)</button>
+-        )
+-      )}
+-    </div>
+-  );
+-}
+-
+-function OrdersView({ orders }) {
+-  return (
+-    <div style={{ maxWidth: 640, margin: "0 auto" }}>
+-      <h1 style={{ fontFamily: "'Fraunces', serif", fontSize: 28, fontWeight: 600, marginBottom: 6, display: "flex", alignItems: "center", gap: 10 }}>
+-        <ClipboardList size={22} color="#C9A227" /> Moje objednávky
+-      </h1>
+-      <p style={{ color: "#8B92A6", fontSize: 13, marginBottom: 22 }}>
+-        Objednávky odeslané z tohoto zařízení. Prodejce o nich ví a ozve se ti. Platbu můžeš provést QR kódem u dané objednávky.
+-      </p>
+-      {orders.length === 0 ? (
+-        <div style={{ textAlign: "center", padding: "50px 0", color: "#8B92A6" }}>
+-          Zatím žádné objednávky.
+-        </div>
+-      ) : (
+-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+-          {orders.map((o) => <OrderCard key={o.id} order={o} />)}
+-        </div>
+-      )}
+-    </div>
+-  );
+-}
+-
+-function NotifyTest() {
+-  const [busy, setBusy] = useState(false);
+-  const [result, setResult] = useState(null);
+-  const [err, setErr] = useState("");
+-
+-  async function run() {
+-    setBusy(true);
+-    setErr("");
+-    setResult(null);
+-    try {
+-      setResult(await api("/api/notify-test", { method: "POST" }));
+-    } catch (e) {
+-      setErr(e.message);
+-    }
+-    setBusy(false);
+-  }
+-
+-  const mark = (ok) => (ok === true ? "✓" : ok === false ? "✗" : "•");
+-  const color = (ok) => (ok === true ? "#4FD1C5" : ok === false ? "#E26D68" : "#8B92A6");
+-
+-  return (
+-    <div style={{ marginBottom: 18 }}>
+-      <button onClick={run} disabled={busy}
+-        style={{ background: "transparent", border: "1px solid #C9A22766", color: "#C9A227", borderRadius: 8, padding: "8px 14px", fontSize: 12.5, cursor: busy ? "wait" : "pointer" }}>
+-        {busy ? "Testuji…" : "Otestovat oznámení (Telegram, e-mail)"}
+-      </button>
+-      {err && <div role="alert" style={{ color: "#E26D68", fontSize: 13, marginTop: 8 }}>{err}</div>}
+-      {result && (
+-        <div style={{ marginTop: 10, background: "#1B1E2A", border: "1px solid #23263380", borderRadius: 10, padding: 14, fontSize: 13, lineHeight: 1.55 }}>
+-          {[["Telegram", result.telegram], ["E-mail", result.email]].map(([name, part]) => (
+-            <div key={name} style={{ marginBottom: 10 }}>
+-              <div style={{ fontWeight: 600, marginBottom: 4 }}>{name}</div>
+-              {part.report.map((l, i) => (
+-                <div key={i} style={{ color: color(l.ok), display: "flex", gap: 8 }}>
+-                  <span style={{ width: 14, flexShrink: 0 }}>{mark(l.ok)}</span>
+-                  <span style={{ color: l.ok === false ? "#F0A9A5" : "#C7CBD6" }}>{l.text}</span>
+-                </div>
+-              ))}
+-            </div>
+-          ))}
+-        </div>
+-      )}
+-    </div>
+-  );
+-}
+-
+-function AdminOrdersView({ showToast, refreshCards, onUnauthorized }) {
+-  const [orders, setOrders] = useState(null);
+-  const [err, setErr] = useState("");
+-
+-  async function load() {
+-    try {
+-      const d = await api("/api/orders");
+-      setOrders(d.orders);
+-      setErr("");
+-    } catch (e) {
+-      if (e.status === 401) onUnauthorized();
+-      setErr(e.message);
+-      setOrders((o) => o ?? []);
+-    }
+-  }
+-  useEffect(() => { load(); }, []);
+-
+-  async function cancel(id) {
+-    try {
+-      await api(`/api/orders?id=${id}`, { method: "DELETE" });
+-      await load();
+-      await refreshCards();
+-      showToast("Objednávka zrušena, karty vráceny na sklad");
+-    } catch (e) {
+-      setErr(e.message);
+-    }
+-  }
+-
+-  return (
+-    <div style={{ maxWidth: 680, margin: "0 auto" }}>
+-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18, gap: 10 }}>
+-        <h1 style={{ fontFamily: "'Fraunces', serif", fontSize: 28, fontWeight: 600, margin: 0, display: "flex", alignItems: "center", gap: 10 }}>
+-          <ClipboardList size={22} color="#C9A227" /> Objednávky
+-        </h1>
+-        <button onClick={load} style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "transparent", border: "1px solid #2A2E3D", color: "#8B92A6", borderRadius: 8, padding: "7px 12px", fontSize: 12.5, cursor: "pointer" }}>
+-          <RefreshCw size={13} /> Obnovit
+-        </button>
+-      </div>
+-      <NotifyTest />
+-      {err && <div role="alert" style={{ color: "#E26D68", fontSize: 13, marginBottom: 12 }}>{err}</div>}
+-      {orders === null ? (
+-        <div style={{ color: "#8B92A6", textAlign: "center", padding: 40 }}>Načítám…</div>
+-      ) : orders.length === 0 ? (
+-        <div style={{ textAlign: "center", padding: "50px 0", color: "#8B92A6" }}>Zatím žádné objednávky.</div>
+-      ) : (
+-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+-          {orders.map((o) => <OrderCard key={o.id} order={o} admin onCancel={cancel} />)}
+-        </div>
+-      )}
+-    </div>
+-  );
+-}
+-
+-function LoginView({ admin, onLogin, onLogout }) {
+-  const [pw, setPw] = useState("");
+-  const [busy, setBusy] = useState(false);
+-  const [error, setError] = useState("");
+-  async function submit(e) {
+-    e.preventDefault();
+-    if (!pw || busy) return;
+-    setBusy(true);
+-    setError("");
+-    const r = await onLogin(pw);
+-    setBusy(false);
+-    if (!r.ok) setError(r.message);
+-  }
+-  const inputStyle = { width: "100%", background: "#1B1E2A", color: "#EDEAE0", border: "1px solid #2A2E3D", borderRadius: 8, padding: "10px 12px", fontSize: 14 };
+-  return (
+-    <div style={{ maxWidth: 360, margin: "40px auto" }}>
+-      <h1 style={{ fontFamily: "'Fraunces', serif", fontSize: 26, fontWeight: 600, marginBottom: 18, display: "flex", alignItems: "center", gap: 10 }}>
+-        <Lock size={20} color="#C9A227" /> Správce
+-      </h1>
+-      {admin ? (
+-        <div>
+-          <p style={{ color: "#C7CBD6", fontSize: 14 }}>Jsi přihlášený jako správce.</p>
+-          <button onClick={onLogout} style={{ marginTop: 8, background: "transparent", border: "1px solid #2A2E3D", color: "#EDEAE0", borderRadius: 8, padding: "9px 16px", cursor: "pointer" }}>Odhlásit</button>
+-        </div>
+-      ) : (
+-        <form onSubmit={submit} style={{ display: "grid", gap: 12 }}>
+-          <label htmlFor="pw" style={{ fontSize: 12, color: "#8B92A6" }}>Heslo správce</label>
+-          <input id="pw" type="password" autoComplete="current-password" style={inputStyle} value={pw} onChange={(e) => setPw(e.target.value)} />
+-          <button type="submit" disabled={!pw || busy}
+-            style={{ padding: 12, borderRadius: 10, border: "none", background: pw && !busy ? "#C9A227" : "#2A2E3D", color: pw && !busy ? "#12141C" : "#6b7280", fontWeight: 600, cursor: pw && !busy ? "pointer" : "not-allowed" }}>
+-            {busy ? "Ověřuji…" : "Přihlásit"}
+-          </button>
+-          {error && <div role="alert" style={{ fontSize: 12.5, color: "#E26D68" }}>{error}</div>}
+-        </form>
+-      )}
+-    </div>
+-  );
+-}
+-
+-function ImagePicker({ label, hint, value, onChange }) {
+-  const [busy, setBusy] = useState(false);
+-  const [error, setError] = useState("");
+-  async function pick(e) {
+-    const file = e.target.files && e.target.files[0];
+-    e.target.value = ""; // dovolí vybrat stejný soubor znovu
+-    if (!file) return;
+-    setBusy(true);
+-    setError("");
+-    try {
+-      onChange(await imageFileToJpeg(file));
+-    } catch (err) {
+-      setError(err.message);
+-    }
+-    setBusy(false);
+-  }
+-  return (
+-    <div>
+-      <label style={{ fontSize: 12, color: "#8B92A6", marginBottom: 6, display: "block" }}>{label}</label>
+-      <input
+-        type="file" accept="image/*" aria-label={label} onChange={pick}
+-        style={{ width: "100%", background: "#1B1E2A", color: "#EDEAE0", border: "1px solid #2A2E3D", borderRadius: 8, padding: "8px 10px", fontSize: 13 }}
+-      />
+-      {busy && <div style={{ fontSize: 12, color: "#8B92A6", marginTop: 6 }}>Zpracovávám obrázek…</div>}
+-      {error && <div role="alert" style={{ color: "#E26D68", fontSize: 12, marginTop: 6 }}>{error}</div>}
+-      {value && (
+-        <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 8 }}>
+-          <img src={value} alt="" style={{ width: 40, aspectRatio: "5 / 7", objectFit: "contain", background: "#12141C", borderRadius: 4, border: "1px solid #2A2E3D" }} />
+-          <span style={{ fontSize: 12, color: "#8B92A6" }}>nahráno, {Math.round((value.length * 0.75) / 1024)} kB</span>
+-          <button type="button" onClick={() => onChange(null)}
+-            style={{ background: "transparent", border: "1px solid #2A2E3D", color: "#8B92A6", borderRadius: 6, padding: "4px 10px", fontSize: 12, cursor: "pointer" }}>
+-            Odebrat
+-          </button>
+-        </div>
+-      )}
+-      {hint && !value && <div style={{ fontSize: 11.5, color: "#6b7280", marginTop: 6 }}>{hint}</div>}
+-    </div>
+-  );
+-}
+-
+-const EMPTY_FORM = { name: "", description: "", condition: "Near Mint", price: "", qty: 1, image: null, imageBack: null };
+-
+-function SellView({ onAdd }) {
+-  const [form, setForm] = useState(EMPTY_FORM);
+-  const [busy, setBusy] = useState(false);
+-  const [submitError, setSubmitError] = useState("");
+-  const canSubmit = form.name.trim().length > 0 && Number(form.price) > 0 && Number(form.qty) > 0;
+-
+-  async function submit(e) {
+-    e.preventDefault();
+-    if (!canSubmit || busy) return;
+-    setBusy(true);
+-    setSubmitError("");
+-    const r = await onAdd({ ...form, price: Number(form.price), qty: Number(form.qty) });
+-    setBusy(false);
+-    if (r.ok) setForm(EMPTY_FORM);
+-    else setSubmitError(r.message);
+-  }
+-
+-  const inputStyle = {
+-    width: "100%", background: "#1B1E2A", color: "#EDEAE0", border: "1px solid #2A2E3D",
+-    borderRadius: 8, padding: "10px 12px", fontSize: 14, fontFamily: "'Inter', sans-serif",
+-  };
+-  const label = { fontSize: 12, color: "#8B92A6", marginBottom: 6, display: "block" };
+-
+-  return (
+-    <div className="sell-grid" style={{ maxWidth: 860, margin: "0 auto" }}>
+-      <div>
+-        <h1 style={{ fontFamily: "'Fraunces', serif", fontSize: 28, fontWeight: 600, marginBottom: 22, display: "flex", alignItems: "center", gap: 10 }}>
+-          <Wand2 size={22} color="#C9A227" /> Přidat kartu do nabídky
+-        </h1>
+-        <form onSubmit={submit} style={{ display: "grid", gap: 16 }}>
+-          <div>
+-            <label style={label}>Název karty</label>
+-            <input style={inputStyle} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="např. Marek Dvořák — Zlatá sezóna" />
+-          </div>
+-          <div>
+-            <label style={label}>Popis karty</label>
+-            <textarea
+-              style={{ ...inputStyle, minHeight: 80, resize: "vertical", fontFamily: "'Inter', sans-serif" }}
+-              value={form.description}
+-              onChange={(e) => setForm({ ...form, description: e.target.value })}
+-              placeholder="např. edice, ročník, číslování, drobné vady…"
+-            />
+-          </div>
+-          <ImagePicker
+-            label="Přední strana karty (obrázek)"
+-            hint="Nejlépe fotka karty na výšku. Velké fotky z telefonu se zmenší samy a neořezávají se."
+-            value={form.image}
+-            onChange={(v) => setForm((f) => ({ ...f, image: v, imageBack: v ? f.imageBack : null }))}
+-          />
+-          {form.image && (
+-            <ImagePicker
+-              label="Zadní strana karty (nepovinné)"
+-              hint="Zákazník si kartu v obchodě otočí tlačítkem."
+-              value={form.imageBack}
+-              onChange={(v) => setForm((f) => ({ ...f, imageBack: v }))}
+-            />
+-          )}
+-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+-            <div>
+-              <label style={label}>Stav</label>
+-              <select style={inputStyle} value={form.condition} onChange={(e) => setForm({ ...form, condition: e.target.value })}>
+-                {CONDITIONS.map((c) => <option key={c}>{c}</option>)}
+-              </select>
+-            </div>
+-            <div>
+-              <label style={label}>Cena (Kč)</label>
+-              <input type="number" min="1" style={inputStyle} value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} placeholder="0" />
+-            </div>
+-          </div>
+-          <div>
+-            <label style={label}>Počet kusů</label>
+-            <input type="number" min="1" style={inputStyle} value={form.qty} onChange={(e) => setForm({ ...form, qty: e.target.value })} />
+-          </div>
+-          <button
+-            type="submit"
+-            disabled={!canSubmit || busy}
+-            style={{
+-              marginTop: 4, padding: "12px", borderRadius: 10, border: "none",
+-              background: canSubmit ? "#C9A227" : "#2A2E3D",
+-              color: canSubmit ? "#12141C" : "#6b7280",
+-              fontWeight: 600, fontSize: 14, cursor: canSubmit ? "pointer" : "not-allowed",
+-            }}
+-          >
+-            {busy ? "Ukládám…" : "Přidat do nabídky"}
+-          </button>
+-          {submitError && <div role="alert" style={{ fontSize: 12.5, color: "#E26D68" }}>{submitError}</div>}
+-        </form>
+-      </div>
+-      <div className="sell-preview">
+-        <label style={label}>Náhled (tak ji uvidí zákazník)</label>
+-        <CardFace card={{ ...form, name: form.name || "Název karty", price: form.price || 0 }} />
+-        <div style={{ marginTop: 10 }}>
+-          <div style={{ fontFamily: "'Fraunces', serif", fontSize: 15, fontWeight: 600 }}>{form.name || "Název karty"}</div>
+-          <div style={{ fontSize: 11.5, color: "#8B92A6", marginTop: 3 }}>{form.condition}</div>
+-          {form.description && <div style={{ fontSize: 11.5, color: "#8B92A6", marginTop: 3, lineHeight: 1.4 }}>{form.description}</div>}
+-        </div>
+-      </div>
+-    </div>
+-  );
+-}
+-
+-// ---------- dashboard ----------
+-
+-function DashboardView({ totalValue, totalCards, topCards }) {
+-  return (
+-    <div>
+-      <h1 style={{ fontFamily: "'Fraunces', serif", fontSize: 28, fontWeight: 600, marginBottom: 22 }}>Hodnota sbírky</h1>
+-
+-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 14, marginBottom: 32 }}>
+-        <StatCard icon={Coins} label="Celková hodnota nabídky" value={CZK(totalValue)} />
+-        <StatCard icon={LayoutGrid} label="Karet skladem" value={totalCards + " ks"} />
+-        <StatCard icon={Sparkles} label="Průměrná cena karty" value={totalCards ? CZK(Math.round(totalValue / totalCards)) : "—"} />
+-      </div>
+-
+-      <div style={{ background: "#1B1E2A", border: "1px solid #23263380", borderRadius: 14, padding: 20, marginBottom: 24 }}>
+-        <h3 style={{ fontFamily: "'Fraunces', serif", fontSize: 16, fontWeight: 600, margin: "0 0 16px" }}>Nejcennější karty</h3>
+-        <ResponsiveContainer width="100%" height={220}>
+-          <BarChart data={topCards} layout="vertical" margin={{ left: 10 }}>
+-            <CartesianGrid stroke="#23263380" horizontal={false} />
+-            <XAxis type="number" stroke="#8B92A6" fontSize={11} tickFormatter={(v) => v >= 1000 ? `${v / 1000}k` : v} />
+-            <YAxis type="category" dataKey="name" stroke="#8B92A6" fontSize={11} width={140} tickFormatter={(v) => v.length > 18 ? v.slice(0, 18) + "…" : v} />
+-            <Tooltip
+-              contentStyle={{ background: "#12141C", border: "1px solid #2A2E3D", borderRadius: 8, fontSize: 12 }}
+-              formatter={(v) => [CZK(v), "Cena"]}
+-            />
+-            <Bar dataKey="price" radius={[0, 6, 6, 0]} fill={ACCENT.tint} />
+-          </BarChart>
+-        </ResponsiveContainer>
+-      </div>
+-    </div>
+-  );
+-}
+-
+-function StatCard({ icon: Icon, label, value }) {
+-  return (
+-    <div style={{ background: "#1B1E2A", border: "1px solid #23263380", borderRadius: 14, padding: 18 }}>
+-      <Icon size={16} color="#C9A227" />
+-      <div style={{ fontFamily: "'Fraunces', serif", fontSize: 22, fontWeight: 600, marginTop: 10 }}>{value}</div>
+-      <div style={{ fontSize: 12, color: "#8B92A6", marginTop: 2 }}>{label}</div>
+-    </div>
+-  );
+-}
+-
+-// ---------- legal pages ----------
+-
+-function LegalPage({ title, children }) {
+-  return (
+-    <div style={{ maxWidth: 720, margin: "0 auto" }}>
+-      <h1 style={{ fontFamily: "'Fraunces', serif", fontSize: 26, fontWeight: 600, marginBottom: 18 }}>{title}</h1>
+-      <div style={{ fontSize: 14, lineHeight: 1.7, color: "#C7CBD6", display: "grid", gap: 14 }}>
+-        {children}
+-      </div>
+-    </div>
+-  );
+-}
+-function H2({ children }) {
+-  return <h2 style={{ fontFamily: "'Fraunces', serif", fontSize: 16, fontWeight: 600, color: "#EDEAE0", margin: "6px 0 0" }}>{children}</h2>;
+-}
+-
+-function TermsView() {
+-  return (
+-    <LegalPage title="Obchodní podmínky">
+-      <p style={{ fontSize: 12.5, color: "#8B92A6" }}>
+-        Toto je obecná šablona, ne hotový právní dokument. {SELLER.note}
+-      </p>
+-      <H2>1. Prodejce</H2>
+-      <p>{SELLER.name}, {SELLER.address}. IČO: {SELLER.ico}. Kontakt: {SELLER.email}.</p>
+-      <H2>2. Uzavření kupní smlouvy</H2>
+-      <p>Odesláním objednávky v košíku kupující potvrzuje souhlas s cenou, popisem a stavem vybraných karet. Kupní smlouva vzniká potvrzením objednávky prodejcem (e-mailem nebo jinou domluvou).</p>
+-      <H2>3. Cena a platba</H2>
+-      <p>Ceny karet jsou uvedené u každé nabídky v Kč. Platit lze bankovním převodem pomocí QR kódu, který se zobrazí po odeslání objednávky. Doručení se domlouvá individuálně — prodejce kupujícího po odeslání objednávky kontaktuje.</p>
+-      <H2>4. Odstoupení od smlouvy (14 dní)</H2>
+-      <p>Kupující má právo odstoupit od smlouvy do 14 dnů od převzetí zboží bez udání důvodu, a to písemně na e-mail {SELLER.email}. Zboží je nutné vrátit nepoškozené, kompletní, ideálně v původním stavu. Peníze budou vráceny do 14 dnů od doručení vráceného zboží.</p>
+-      <H2>5. Stav karet</H2>
+-      <p>Stav každé karty (Mint, Near Mint, Excellent, Použitá) je uveden v nabídce. Drobné odchylky dané povahou sběratelského zboží nejsou vadou.</p>
+-      <H2>6. Závěrečná ustanovení</H2>
+-      <p>Vztahy neupravené těmito podmínkami se řídí občanským zákoníkem (zákon č. 89/2012 Sb.).</p>
+-    </LegalPage>
+-  );
+-}
+-
+-function PrivacyView() {
+-  return (
+-    <LegalPage title="Ochrana osobních údajů">
+-      <p style={{ fontSize: 12.5, color: "#8B92A6" }}>
+-        Obecná šablona v souladu se zásadami GDPR — doporučujeme nechat zkontrolovat, začneš-li prodávat pravidelně.
+-      </p>
+-      <H2>1. Správce údajů</H2>
+-      <p>{SELLER.name}, kontakt: {SELLER.email}.</p>
+-      <H2>2. Jaké údaje zpracováváme</H2>
+-      <p>Při odeslání objednávky ukládáme jméno, telefon, nepovinně e-mail, adresu a poznámku, které kupující sám vyplní v košíku — pouze za účelem vyřízení objednávky.</p>
+-      <H2>3. Účel a doba zpracování</H2>
+-      <p>Údaje slouží výhradně ke komunikaci ohledně objednávky a jejímu doručení. Uchovávají se po dobu nutnou k vyřízení objednávky a případné reklamaci.</p>
+-      <H2>4. Kdo má k údajům přístup</H2>
+-      <p>Údaje se ukládají v databázi obchodu a prodejce o nich dostane oznámení (zprávou nebo e-mailem). Jsou přístupné jen prodejci a neposkytují se dalším osobám. Kopie vlastní objednávky si kupující ukládá také ve svém zařízení.</p>
+-      <H2>5. Práva kupujícího</H2>
+-      <p>Kupující má právo požádat o výmaz, opravu nebo přehled svých údajů — stačí napsat na {SELLER.email}.</p>
+-    </LegalPage>
+-  );
+-}
+-
+-function ComplaintsView() {
+-  return (
+-    <LegalPage title="Reklamační řád">
+-      <p style={{ fontSize: 12.5, color: "#8B92A6" }}>
+-        Obecná šablona, ne hotový právní dokument.
+-      </p>
+-      <H2>1. Uplatnění reklamace</H2>
+-      <p>Reklamaci lze uplatnit e-mailem na {SELLER.email}, ideálně s popisem vady a fotografií karty.</p>
+-      <H2>2. Lhůta pro vyřízení</H2>
+-      <p>Reklamace bude vyřízena nejpozději do 30 dnů od jejího uplatnění, pokud se strany nedohodnou jinak.</p>
+-      <H2>3. Co reklamace nezahrnuje</H2>
+-      <p>Reklamaci nelze uplatnit na vady odpovídající uvedenému stavu karty (např. běžné opotřebení u karty ve stavu „Použitá"), pokud byl stav v nabídce správně popsán.</p>
+-      <H2>4. Řešení sporu</H2>
+-      <p>Nedojde-li k dohodě, může se kupující obrátit na Českou obchodní inspekci (coi.cz) nebo příslušný soud.</p>
+-    </LegalPage>
+-  );
+-}
+diff --git a/api/karta.js b/api/karta.js
+new file mode 100644
+index 0000000..9d5ac5c
+--- /dev/null
++++ b/api/karta.js
+@@ -0,0 +1,46 @@
++// /karta/:id — vrátí stránku aplikace s náhledovými značkami (Open Graph) dané karty,
++// aby se odkaz sdílený na Facebooku / Instagramu / Messengeru zobrazil s fotkou a názvem.
++import { redis, dbConfigured } from "../lib/redis.js";
++import { CZK } from "../lib/util.js";
++
++const esc = (s) =>
++  String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
++
++export default async function handler(req, res) {
++  const id = req.query?.id;
++  const host = req.headers["x-forwarded-host"] || req.headers.host;
++  const origin = `https://${host}`;
++  try {
++    const page = await fetch(`${origin}/index.html`);
++    if (!page.ok) throw new Error("index");
++    let html = await page.text();
++
++    if (dbConfigured() && typeof id === "string" && /^[a-z0-9]{6,32}$/i.test(id)) {
++      const raw = await redis("HGET", "cards", id);
++      const qty = Number((await redis("HGET", "stock", id)) || 0);
++      if (raw && qty > 0) {
++        const c = JSON.parse(raw);
++        const title = `${c.name} – ${CZK(c.price)} | FootyCardscz`;
++        const desc = `${c.condition}${c.description ? ` · ${c.description}` : ""}`.slice(0, 200);
++        const tags = [
++          `<title>${esc(title)}</title>`,
++          `<meta property="og:title" content="${esc(title)}" />`,
++          `<meta property="og:description" content="${esc(desc)}" />`,
++          `<meta property="og:url" content="${esc(`${origin}/karta/${id}`)}" />`,
++          c.hasImage ? `<meta property="og:image" content="${esc(`${origin}/api/image?id=${id}&v=${c.imgv || 0}`)}" />` : "",
++          `<meta name="twitter:card" content="summary_large_image" />`,
++        ].join("\n    ");
++        html = html
++          .replace(/<title>.*?<\/title>/s, "")
++          .replace(/<meta property="og:(title|description|url|image)"[^>]*>\s*/g, "")
++          .replace("</head>", `    ${tags}\n  </head>`);
++      }
++    }
++    res.setHeader("Content-Type", "text/html; charset=utf-8");
++    res.setHeader("Cache-Control", "public, s-maxage=60, stale-while-revalidate=300");
++    res.status(200).send(html);
++  } catch {
++    res.setHeader("Location", "/");
++    res.status(302).end();
++  }
++}
+diff --git a/auth.js b/auth.js
+deleted file mode 100644
+index a361879..0000000
+--- a/auth.js
++++ /dev/null
+@@ -1,34 +0,0 @@
+-import { createHash, timingSafeEqual } from "node:crypto";
+-import { redis } from "./redis.js";
+-
+-export const ip = (req) =>
+-  String(req.headers["x-forwarded-for"] || req.socket?.remoteAddress || "unknown").split(",")[0].trim();
+-
+-const sha = (s) => createHash("sha256").update(String(s)).digest();
+-
+-export function passwordMatches(given) {
+-  const real = process.env.ADMIN_PASSWORD;
+-  if (!real || !given) return false;
+-  return timingSafeEqual(sha(given), sha(real));
+-}
+-
+-// Vrací true, pokud je požadavek od správce. Po 10 špatných pokusech za 15 min blokuje IP.
+-export async function isAdmin(req) {
+-  const given = req.headers["x-admin-password"];
+-  if (!given) return false;
+-  const key = `fail:${ip(req)}`;
+-  const fails = Number((await redis("GET", key)) || 0);
+-  if (fails >= 10) return false;
+-  if (passwordMatches(given)) return true;
+-  await redis("INCR", key);
+-  await redis("EXPIRE", key, 900);
+-  return false;
+-}
+-
+-// Jednoduchý limit počtu požadavků z jedné IP
+-export async function rateLimited(req, name, max, seconds) {
+-  const key = `rl:${name}:${ip(req)}`;
+-  const n = await redis("INCR", key);
+-  if (n === 1) await redis("EXPIRE", key, seconds);
+-  return n > max;
+-}
+diff --git a/cards.js b/cards.js
+deleted file mode 100644
+index 0d33616..0000000
+--- a/cards.js
++++ /dev/null
+@@ -1,108 +0,0 @@
+-// /api/cards  GET (veřejné) | POST, PATCH, DELETE (jen správce)
+-// Karta má až dvě strany: přední (image) a zadní (imageBack), obě jako JPEG dataURL.
+-import { randomUUID } from "node:crypto";
+-import { redis, hgetall, dbConfigured } from "../lib/redis.js";
+-import { isAdmin } from "../lib/auth.js";
+-import { CONDITIONS, str, int, fail } from "../lib/util.js";
+-
+-const IMG_RE = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/;
+-const MAX_IMG = 450_000; // znaků dataURL na jednu stranu (~330 kB)
+-
+-// vrací: null = žádný obrázek, false = neplatný, jinak platný dataURL
+-function readImage(v) {
+-  if (v === undefined || v === null || v === "") return null;
+-  if (typeof v !== "string" || v.length > MAX_IMG || !IMG_RE.test(v)) return false;
+-  return v;
+-}
+-
+-export default async function handler(req, res) {
+-  if (!dbConfigured()) return fail(res, 503, "db_not_configured", "Databáze není připojená.");
+-  res.setHeader("Cache-Control", "no-store");
+-  try {
+-    if (req.method === "GET") {
+-      const [cardsRaw, stock] = await Promise.all([hgetall("cards"), hgetall("stock")]);
+-      const admin = await isAdmin(req);
+-      let cards = Object.values(cardsRaw)
+-        .map((s) => JSON.parse(s))
+-        .map((c) => ({ ...c, qty: Number(stock[c.id] ?? 0) }));
+-      if (!admin) cards = cards.filter((c) => c.qty > 0);
+-      cards.sort((a, b) => (b.created || 0) - (a.created || 0));
+-      return res.status(200).json({ ok: true, cards, admin });
+-    }
+-
+-    if (!(await isAdmin(req))) return fail(res, 401, "unauthorized", "Nesprávné heslo správce.");
+-
+-    if (req.method === "POST") {
+-      const b = req.body || {};
+-      const name = str(b.name, 120);
+-      const description = str(b.description, 600);
+-      const price = int(b.price, 1, 1_000_000);
+-      const qty = int(b.qty, 0, 9999);
+-      if (!name || price === null || qty === null || !CONDITIONS.includes(b.condition))
+-        return fail(res, 400, "invalid", "Vyplň název, cenu, počet kusů a stav.");
+-      const front = readImage(b.image);
+-      const back = readImage(b.imageBack);
+-      if (front === false || back === false)
+-        return fail(res, 400, "invalid_image", "Obrázek musí být JPEG do cca 330 kB (v appce se zmenší sám).");
+-      if (back && !front) return fail(res, 400, "invalid_image", "Zadní strana vyžaduje i přední stranu.");
+-      const id = randomUUID().replace(/-/g, "").slice(0, 10);
+-      const now = Date.now();
+-      const card = {
+-        id, name, description, condition: b.condition, price,
+-        hasImage: Boolean(front), hasBack: Boolean(back), imgv: now, created: now,
+-      };
+-      await redis("HSET", "cards", id, JSON.stringify(card));
+-      await redis("HSET", "stock", id, qty);
+-      if (front) await redis("SET", `img:${id}`, front);
+-      if (back) await redis("SET", `img2:${id}`, back);
+-      return res.status(200).json({ ok: true, card: { ...card, qty } });
+-    }
+-
+-    if (req.method === "PATCH") {
+-      const b = req.body || {};
+-      const raw = typeof b.id === "string" ? await redis("HGET", "cards", b.id) : null;
+-      if (!raw) return fail(res, 404, "not_found", "Karta neexistuje.");
+-      const card = JSON.parse(raw);
+-
+-      // nejdřív vše zkontrolujeme, teprve potom cokoli zapíšeme
+-      if (b.name !== undefined) { const v = str(b.name, 120); if (!v) return fail(res, 400, "invalid", "Prázdný název."); card.name = v; }
+-      if (b.description !== undefined) card.description = str(b.description, 600);
+-      if (b.price !== undefined) { const v = int(b.price, 1, 1_000_000); if (v === null) return fail(res, 400, "invalid", "Neplatná cena."); card.price = v; }
+-      let qty;
+-      if (b.qty !== undefined) { qty = int(b.qty, 0, 9999); if (qty === null) return fail(res, 400, "invalid", "Neplatný počet kusů."); }
+-
+-      // obrázky: řetězec = nahradit, null = odebrat, nezadáno = nechat
+-      const writes = [];
+-      for (const [field, key, flag] of [["image", `img:${card.id}`, "hasImage"], ["imageBack", `img2:${card.id}`, "hasBack"]]) {
+-        if (b[field] === undefined) continue;
+-        if (b[field] === null) { writes.push(["DEL", key]); card[flag] = false; }
+-        else {
+-          const v = readImage(b[field]);
+-          if (!v) return fail(res, 400, "invalid_image", "Obrázek musí být JPEG do cca 330 kB.");
+-          writes.push(["SET", key, v]); card[flag] = true;
+-        }
+-        card.imgv = Date.now(); // změní adresu obrázku, aby se neukazovala stará verze z mezipaměti
+-      }
+-      if (card.hasBack && !card.hasImage) return fail(res, 400, "invalid_image", "Zadní strana vyžaduje i přední stranu.");
+-
+-      for (const w of writes) await redis(...w);
+-      await redis("HSET", "cards", card.id, JSON.stringify(card));
+-      if (qty !== undefined) await redis("HSET", "stock", card.id, qty);
+-      return res.status(200).json({ ok: true, card });
+-    }
+-
+-    if (req.method === "DELETE") {
+-      const id = req.query?.id;
+-      if (typeof id !== "string" || !/^[a-z0-9]{6,32}$/i.test(id)) return fail(res, 400, "invalid", "Neplatné ID.");
+-      await redis("HDEL", "cards", id);
+-      await redis("HDEL", "stock", id);
+-      await redis("DEL", `img:${id}`);
+-      await redis("DEL", `img2:${id}`);
+-      return res.status(200).json({ ok: true });
+-    }
+-
+-    return fail(res, 405, "method_not_allowed");
+-  } catch (e) {
+-    return fail(res, 500, "server_error", String(e.message || e));
+-  }
+-}
+diff --git a/env.js b/env.js
+deleted file mode 100644
+index 96f72c0..0000000
+--- a/env.js
++++ /dev/null
+@@ -1,15 +0,0 @@
+-// Hodnoty proměnných ve Vercelu někdo vloží s uvozovkami, mezerou nebo koncem řádku.
+-// Takový token Telegram odmítne (404/401), proto ho tady očistíme.
+-export function envClean(name) {
+-  const raw = process.env[name];
+-  if (typeof raw !== "string") return "";
+-  return raw.replace(/\s+/g, "").replace(/^["'“”‘’`]+|["'“”‘’`]+$/g, "");
+-}
+-
+-export function telegramToken() {
+-  let t = envClean("TELEGRAM_BOT_TOKEN");
+-  if (/^bot\d+:/i.test(t)) t = t.slice(3); // někdo zkopíroval i slovo "bot" z adresy
+-  return t;
+-}
+-
+-export const telegramChatId = () => envClean("TELEGRAM_CHAT_ID");
+diff --git a/image.js b/image.js
+deleted file mode 100644
+index 28d87b3..0000000
+--- a/image.js
++++ /dev/null
+@@ -1,22 +0,0 @@
+-// /api/image?id=...[&side=back]  — obrázek karty (uložený v databázi jako JPEG dataURL)
+-// Parametr v=... slouží jen k obnovení mezipaměti po výměně obrázku, server ho ignoruje.
+-import { redis, dbConfigured } from "../lib/redis.js";
+-
+-export default async function handler(req, res) {
+-  const id = req.query?.id;
+-  if (!dbConfigured() || typeof id !== "string" || !/^[a-z0-9]{6,32}$/i.test(id)) {
+-    res.status(404).end();
+-    return;
+-  }
+-  try {
+-    const key = req.query?.side === "back" ? `img2:${id}` : `img:${id}`;
+-    const data = await redis("GET", key);
+-    const m = typeof data === "string" && data.match(/^data:image\/jpeg;base64,(.+)$/);
+-    if (!m) { res.status(404).end(); return; }
+-    res.setHeader("Content-Type", "image/jpeg");
+-    res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+-    res.status(200).send(Buffer.from(m[1], "base64"));
+-  } catch {
+-    res.status(500).end();
+-  }
+-}
+diff --git a/index.html b/index.html
+index 123b465..a4265ad 100644
+--- a/index.html
++++ b/index.html
+@@ -6,6 +6,12 @@
+     <title>FootyCardscz</title>
+     <meta name="description" content="Prodej fotbalových sběratelských karet" />
+     <meta name="theme-color" content="#12141C" />
++    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%E2%9A%BD%3C/text%3E%3C/svg%3E" />
++    <meta property="og:type" content="website" />
++    <meta property="og:site_name" content="FootyCardscz" />
++    <meta property="og:locale" content="cs_CZ" />
++    <meta property="og:title" content="FootyCardscz – fotbalové sběratelské karty" />
++    <meta property="og:description" content="Prodej fotbalových sběratelských karet. Líc i rub, stav karty a rychlá objednávka s QR platbou." />
+   </head>
+   <body style="margin:0;background:#12141C;">
+     <div id="root"></div>
+diff --git a/login.js b/login.js
+deleted file mode 100644
+index b246017..0000000
+--- a/login.js
++++ /dev/null
+@@ -1,15 +0,0 @@
+-// /api/login — ověření hesla správce (heslo se posílá v hlavičce x-admin-password)
+-import { dbConfigured } from "../lib/redis.js";
+-import { isAdmin } from "../lib/auth.js";
+-import { fail } from "../lib/util.js";
+-
+-export default async function handler(req, res) {
+-  if (!process.env.ADMIN_PASSWORD) return fail(res, 503, "admin_not_configured", "Chybí proměnná ADMIN_PASSWORD.");
+-  if (!dbConfigured()) return fail(res, 503, "db_not_configured", "Databáze není připojená.");
+-  try {
+-    if (await isAdmin(req)) return res.status(200).json({ ok: true });
+-    return fail(res, 401, "unauthorized", "Nesprávné heslo.");
+-  } catch (e) {
+-    return fail(res, 500, "server_error", String(e.message || e));
+-  }
+-}
+diff --git a/main.jsx b/main.jsx
+deleted file mode 100644
+index 569fdf2..0000000
+--- a/main.jsx
++++ /dev/null
+@@ -1,9 +0,0 @@
+-import React from "react";
+-import ReactDOM from "react-dom/client";
+-import App from "./App.jsx";
+-
+-ReactDOM.createRoot(document.getElementById("root")).render(
+-  <React.StrictMode>
+-    <App />
+-  </React.StrictMode>
+-);
+diff --git a/notify-test.js b/notify-test.js
+deleted file mode 100644
+index e240e2f..0000000
+--- a/notify-test.js
++++ /dev/null
+@@ -1,56 +0,0 @@
+-// /api/notify-test  POST (jen správce) — zkontroluje nastavení oznámení a pošle zkušební zprávu.
+-// Ukáže přesně, co je špatně (chybí proměnná, špatný token, špatné chat ID…). Hodnoty tajných údajů nikdy nevrací.
+-import { dbConfigured } from "../lib/redis.js";
+-import { isAdmin } from "../lib/auth.js";
+-import { sendTelegram, sendEmail, telegramBotInfo, telegramHint } from "../lib/notify.js";
+-import { envClean, telegramToken, telegramChatId } from "../lib/env.js";
+-import { fail } from "../lib/util.js";
+-
+-export default async function handler(req, res) {
+-  if (req.method !== "POST") return fail(res, 405, "method_not_allowed");
+-  if (!dbConfigured()) return fail(res, 503, "db_not_configured", "Databáze není připojená.");
+-  try {
+-    if (!(await isAdmin(req))) return fail(res, 401, "unauthorized", "Nesprávné heslo správce.");
+-
+-    const tg = [];
+-    const add = (list, ok, text) => list.push({ ok, text });
+-    const token = telegramToken();
+-    const chat = telegramChatId();
+-
+-    add(tg, Boolean(token), token ? "Proměnná TELEGRAM_BOT_TOKEN je nastavená." : "Chybí proměnná TELEGRAM_BOT_TOKEN ve Vercelu (po přidání je potřeba Redeploy).");
+-    add(tg, Boolean(chat), chat ? "Proměnná TELEGRAM_CHAT_ID je nastavená." : "Chybí proměnná TELEGRAM_CHAT_ID ve Vercelu (po přidání je potřeba Redeploy).");
+-
+-    const tokenOk = /^\d{6,}:[A-Za-z0-9_-]{30,}$/.test(token);
+-    const chatOk = /^-?\d+$/.test(chat);
+-    if (token) {
+-      add(tg, tokenOk, tokenOk ? "Token má správný tvar." : "Token má špatný tvar. Musí vypadat jako 123456789:AAE… (čísla, dvojtečka, písmena).");
+-      if (tokenOk) {
+-        const info = await telegramBotInfo();
+-        add(tg, info.ok, info.ok ? `Token patří botu @${info.username}.` : telegramHint(info.error, info.code));
+-      }
+-    }
+-    if (chat) {
+-      add(tg, chatOk, chatOk ? "Chat ID je číslo." : "Chat ID musí být číslo (např. 123456789), ne jméno bota ani odkaz.");
+-    }
+-    let tgOk = false;
+-    if (token && chat && tokenOk && chatOk) {
+-      const r = await sendTelegram("Test oznámení", "Pokud tohle čteš, oznámení o objednávkách funguje.");
+-      tgOk = Boolean(r.ok);
+-      add(tg, tgOk, tgOk ? "Zkušební zpráva odeslána. Podívej se do Telegramu." : r.hint || "Zprávu se nepodařilo odeslat.");
+-    }
+-
+-    const em = [];
+-    let emOk = null;
+-    if (!envClean("RESEND_API_KEY") || !envClean("SHOP_EMAIL")) {
+-      add(em, null, "E-mail není nastavený (je to volitelné, stačí Telegram).");
+-    } else {
+-      const r = await sendEmail("Test oznámení", "Pokud tohle čteš, e-mailová oznámení fungují.");
+-      emOk = Boolean(r.ok);
+-      add(em, emOk, emOk ? "Zkušební e-mail odeslán." : r.hint || "E-mail se nepodařilo odeslat.");
+-    }
+-
+-    return res.status(200).json({ ok: true, telegram: { ok: tgOk, report: tg }, email: { ok: emOk, report: em } });
+-  } catch (e) {
+-    return fail(res, 500, "server_error", String(e.message || e));
+-  }
+-}
+diff --git a/notify.js b/notify.js
+deleted file mode 100644
+index fab4243..0000000
+--- a/notify.js
++++ /dev/null
+@@ -1,84 +0,0 @@
+-// Oznámení o nové objednávce: Telegram a/nebo e-mail (Resend). Každý kanál je nezávislý.
+-import { envClean, telegramToken, telegramChatId } from "./env.js";
+-
+-const mask = (text, secret) => (secret ? String(text).split(secret).join("***") : String(text));
+-
+-// Srozumitelné vysvětlení nejčastějších chyb Telegramu
+-export function telegramHint(description = "", code) {
+-  const d = String(description).toLowerCase();
+-  if (d.includes("chat not found"))
+-    return "Telegram nenašel chat s tímto ID. Zkontroluj TELEGRAM_CHAT_ID (tvoje číslo od @userinfobot) a v Telegramu otevři bota a klikni Start.";
+-  if (d.includes("bots can't send messages to bots"))
+-    return "Jako chat ID je zadané ID bota. Potřebuješ svoje vlastní číslo od @userinfobot.";
+-  if (d.includes("can't initiate conversation") || d.includes("blocked by the user") || d.includes("user is deactivated"))
+-    return "Otevři bota v Telegramu a klikni Start (nebo ho odblokuj).";
+-  if (code === 401 || d.includes("unauthorized"))
+-    return "Telegram odmítl token. V @BotFather (/mybots → bot → API Token) zkopíruj aktuální token a ve Vercelu ho přepiš.";
+-  if (code === 404 || d === "not found")
+-    return "Token má špatný tvar nebo patří neexistujícímu botu. Zkopíruj ho znovu z @BotFather.";
+-  if (code === 429) return "Telegram omezil počet zpráv, zkus to za chvíli.";
+-  return `Telegram vrátil chybu: ${description || "neznámá"}`;
+-}
+-
+-export async function telegramBotInfo() {
+-  const token = telegramToken();
+-  if (!token) return { ok: false, error: "Chybí token" };
+-  try {
+-    const r = await fetch(`https://api.telegram.org/bot${token}/getMe`);
+-    const data = await r.json();
+-    return data.ok
+-      ? { ok: true, username: data.result?.username }
+-      : { ok: false, code: data.error_code, error: data.description };
+-  } catch (e) {
+-    return { ok: false, error: mask(e?.message || e, token) };
+-  }
+-}
+-
+-export async function sendTelegram(subject, body) {
+-  const token = telegramToken();
+-  const chatId = telegramChatId();
+-  if (!token || !chatId) return { attempted: false };
+-  try {
+-    const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+-      method: "POST",
+-      headers: { "Content-Type": "application/json" },
+-      body: JSON.stringify({ chat_id: chatId, text: `📦 ${subject}\n\n${body}`.slice(0, 4000) }),
+-    });
+-    const data = await r.json();
+-    if (data.ok) return { attempted: true, ok: true };
+-    console.error("Telegram odmítl zprávu:", data.error_code, data.description);
+-    return { attempted: true, ok: false, error: data.description, hint: telegramHint(data.description, data.error_code) };
+-  } catch (e) {
+-    const msg = mask(e?.message || e, token);
+-    console.error("Telegram – chyba spojení:", msg);
+-    return { attempted: true, ok: false, error: msg, hint: `Nepodařilo se spojit s Telegramem: ${msg}` };
+-  }
+-}
+-
+-export async function sendEmail(subject, body) {
+-  const apiKey = envClean("RESEND_API_KEY");
+-  const to = envClean("SHOP_EMAIL");
+-  if (!apiKey || !to) return { attempted: false };
+-  try {
+-    const r = await fetch("https://api.resend.com/emails", {
+-      method: "POST",
+-      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+-      body: JSON.stringify({ from: "FootyCardscz <onboarding@resend.dev>", to: [to], subject, text: body }),
+-    });
+-    if (r.ok) return { attempted: true, ok: true };
+-    const text = mask(await r.text(), apiKey);
+-    console.error("Resend odmítl e-mail:", r.status, text);
+-    const hint = r.status === 403
+-      ? "Resend bez ověřené domény posílá jen na adresu, kterou ses do Resendu registroval. SHOP_EMAIL musí být tatáž adresa."
+-      : `Resend vrátil chybu ${r.status}.`;
+-    return { attempted: true, ok: false, error: text, hint };
+-  } catch (e) {
+-    const msg = mask(e?.message || e, apiKey);
+-    return { attempted: true, ok: false, error: msg, hint: `Nepodařilo se spojit s Resendem: ${msg}` };
+-  }
+-}
+-
+-export async function notifyAll(subject, body) {
+-  const [telegram, email] = await Promise.all([sendTelegram(subject, body), sendEmail(subject, body)]);
+-  return { telegram, email };
+-}
+diff --git a/order.js b/order.js
+deleted file mode 100644
+index 7089336..0000000
+--- a/order.js
++++ /dev/null
+@@ -1,102 +0,0 @@
+-// /api/order  POST (veřejné) — vytvoří objednávku, atomicky odečte sklad, pošle oznámení
+-import { redis, dbConfigured } from "../lib/redis.js";
+-import { rateLimited } from "../lib/auth.js";
+-import { notifyAll } from "../lib/notify.js";
+-import { buildSpd, czAccountToIban } from "../lib/payment.js";
+-import { str, int, CZK, fail } from "../lib/util.js";
+-
+-export default async function handler(req, res) {
+-  if (req.method !== "POST") return fail(res, 405, "method_not_allowed");
+-  if (!dbConfigured()) return fail(res, 503, "db_not_configured", "Obchod je dočasně nedostupný.");
+-
+-  const b = req.body || {};
+-  const buyer = {
+-    name: str(b.buyer?.name, 100),
+-    phone: str(b.buyer?.phone, 40),
+-    email: str(b.buyer?.email, 100),
+-    address: str(b.buyer?.address, 200),
+-    note: str(b.buyer?.note, 500),
+-  };
+-  if (!buyer.name || buyer.phone.length < 3) return fail(res, 400, "invalid_buyer", "Vyplň jméno a telefon.");
+-  if (b.consent !== true) return fail(res, 400, "no_consent", "Je potřeba souhlas s podmínkami.");
+-  if (!Array.isArray(b.items) || b.items.length < 1 || b.items.length > 30)
+-    return fail(res, 400, "invalid_items", "Košík je prázdný.");
+-
+-  // sloučení duplicit a kontrola množství
+-  const wanted = new Map();
+-  for (const it of b.items) {
+-    const qty = int(it?.qty, 1, 99);
+-    if (typeof it?.id !== "string" || !/^[a-z0-9]{6,32}$/i.test(it.id) || qty === null)
+-      return fail(res, 400, "invalid_items", "Neplatná položka v košíku.");
+-    wanted.set(it.id, (wanted.get(it.id) || 0) + qty);
+-  }
+-
+-  const taken = []; // pro případný návrat na sklad
+-  const rollback = async () => { for (const [id, qty] of taken) await redis("HINCRBY", "stock", id, qty); };
+-
+-  try {
+-    if (await rateLimited(req, "order", 5, 3600))
+-      return fail(res, 429, "rate_limited", "Příliš mnoho objednávek, zkus to později.");
+-
+-    const ids = [...wanted.keys()];
+-    const raws = await redis("HMGET", "cards", ...ids);
+-    const cards = raws.map((r) => (r ? JSON.parse(r) : null));
+-    const missing = cards.findIndex((c) => !c);
+-    if (missing !== -1) return fail(res, 409, "card_missing", "Některá karta už v nabídce není. Obnov stránku.");
+-
+-    for (let i = 0; i < ids.length; i++) {
+-      const left = await redis("HINCRBY", "stock", ids[i], -wanted.get(ids[i]));
+-      taken.push([ids[i], wanted.get(ids[i])]);
+-      if (left < 0) {
+-        await rollback();
+-        return fail(res, 409, "out_of_stock", `„${cards[i].name}“ už není skladem v požadovaném množství.`);
+-      }
+-    }
+-
+-    const items = cards.map((c) => ({ id: c.id, name: c.name, qty: wanted.get(c.id), price: c.price }));
+-    const total = items.reduce((s, i) => s + i.price * i.qty, 0);
+-    const vs = String(100000 + Number(await redis("INCR", "order_seq")));
+-    const date = new Date().toISOString();
+-
+-    const account = process.env.PAYMENT_ACCOUNT || "";
+-    const spd = buildSpd({ account, amount: total, vs, message: `FootyCardscz objednavka ${vs}` });
+-    const payment = spd ? { account, iban: czAccountToIban(account), amount: total, vs, spd } : null;
+-
+-    const order = { id: vs, date, items, total, buyer, payment, notify: {} };
+-    await redis("HSET", "orders", vs, JSON.stringify(order));
+-
+-    const subject = `Nová objednávka #${vs}`;
+-    const lines = [
+-      "Údaje kupujícího:",
+-      `Jméno: ${buyer.name}`,
+-      `Telefon: ${buyer.phone}`,
+-      buyer.email ? `E-mail: ${buyer.email}` : null,
+-      buyer.address ? `Adresa: ${buyer.address}` : null,
+-      buyer.note ? `Poznámka: ${buyer.note}` : null,
+-      "",
+-      "Karty:",
+-      ...items.map((i) => `- ${i.qty}× ${i.name} — ${CZK(i.price * i.qty)}`),
+-      "",
+-      `Celkem: ${CZK(total)}`,
+-      payment ? `Platba QR kódem, variabilní symbol: ${vs}` : "Platbu domluv s kupujícím.",
+-    ].filter((l) => l !== null);
+-    const notify = await notifyAll(subject, lines.join("\n"));
+-    const state = (n) => (n.attempted ? (n.ok ? "ok" : "error") : "off");
+-    order.notify = {
+-      telegram: state(notify.telegram),
+-      telegramNote: notify.telegram.attempted
+-        ? (notify.telegram.ok ? null : notify.telegram.hint)
+-        : "Telegram není nastavený: chybí TELEGRAM_BOT_TOKEN nebo TELEGRAM_CHAT_ID ve Vercelu (nebo po jejich přidání Redeploy). Použij tlačítko „Otestovat oznámení“.",
+-      email: state(notify.email),
+-      emailNote: notify.email.attempted && !notify.email.ok ? notify.email.hint : null,
+-    };
+-    await redis("HSET", "orders", vs, JSON.stringify(order));
+-
+-    // technické informace o oznámení vidí jen správce, zákazník je v odpovědi nedostane
+-    const { notify: _interni, ...publicOrder } = order;
+-    return res.status(200).json({ ok: true, order: publicOrder });
+-  } catch (e) {
+-    await rollback().catch(() => {});
+-    return fail(res, 500, "server_error", "Objednávku se nepodařilo uložit, zkus to znovu.");
+-  }
+-}
+diff --git a/orders.js b/orders.js
+deleted file mode 100644
+index 4b9f47e..0000000
+--- a/orders.js
++++ /dev/null
+@@ -1,35 +0,0 @@
+-// /api/orders  GET (seznam všech objednávek) | DELETE ?id= (zrušení + návrat na sklad) — jen správce
+-import { redis, hgetall, dbConfigured } from "../lib/redis.js";
+-import { isAdmin } from "../lib/auth.js";
+-import { fail } from "../lib/util.js";
+-
+-export default async function handler(req, res) {
+-  if (!dbConfigured()) return fail(res, 503, "db_not_configured", "Databáze není připojená.");
+-  res.setHeader("Cache-Control", "no-store");
+-  try {
+-    if (!(await isAdmin(req))) return fail(res, 401, "unauthorized", "Nesprávné heslo správce.");
+-
+-    if (req.method === "GET") {
+-      const raw = await hgetall("orders");
+-      const orders = Object.values(raw).map((s) => JSON.parse(s)).sort((a, b) => (b.date > a.date ? 1 : -1));
+-      return res.status(200).json({ ok: true, orders });
+-    }
+-
+-    if (req.method === "DELETE") {
+-      const id = req.query?.id;
+-      const raw = typeof id === "string" ? await redis("HGET", "orders", id) : null;
+-      if (!raw) return fail(res, 404, "not_found", "Objednávka neexistuje.");
+-      const order = JSON.parse(raw);
+-      for (const it of order.items) {
+-        // vrátit na sklad jen u karet, které ještě existují
+-        if ((await redis("HGET", "stock", it.id)) !== null) await redis("HINCRBY", "stock", it.id, it.qty);
+-      }
+-      await redis("HDEL", "orders", id);
+-      return res.status(200).json({ ok: true });
+-    }
+-
+-    return fail(res, 405, "method_not_allowed");
+-  } catch (e) {
+-    return fail(res, 500, "server_error", String(e.message || e));
+-  }
+-}
+diff --git a/package-lock.json b/package-lock.json
+new file mode 100644
+index 0000000..3a57ca4
+--- /dev/null
++++ b/package-lock.json
+@@ -0,0 +1,2400 @@
++{
++  "name": "footycardscz",
++  "version": "1.0.0",
++  "lockfileVersion": 3,
++  "requires": true,
++  "packages": {
++    "": {
++      "name": "footycardscz",
++      "version": "1.0.0",
++      "dependencies": {
++        "lucide-react": "^0.383.0",
++        "nodemailer": "^6.9.16",
++        "qrcode": "^1.5.4",
++        "react": "^18.3.1",
++        "react-dom": "^18.3.1",
++        "recharts": "^2.12.7"
++      },
++      "devDependencies": {
++        "@vitejs/plugin-react": "^4.3.1",
++        "vite": "^5.4.0"
++      }
++    },
++    "node_modules/@babel/code-frame": {
++      "version": "7.29.17",
++      "resolved": "https://registry.npmjs.org/@babel/code-frame/-/code-frame-7.29.17.tgz",
++      "integrity": "sha512-IdlVpcDeoDATtN2cfmnVk0A4XJKhu7SlpGuSaiOFdko09YC1MD07WokWUSEdw5R2o4o8VObX2LzViQW6VXnzkA==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/helper-validator-identifier": "^7.29.17",
++        "js-tokens": "^4.0.0",
++        "picocolors": "^1.1.1"
++      },
++      "engines": {
++        "node": ">=6.9.0"
++      }
++    },
++    "node_modules/@babel/compat-data": {
++      "version": "7.29.17",
++      "resolved": "https://registry.npmjs.org/@babel/compat-data/-/compat-data-7.29.17.tgz",
++      "integrity": "sha512-pC/HCNB1loXYCLB9S7FDieWKJiXH8LJTUGFvVAm+7hWUKBjL07EcvVITNH9KlXdS/TTSbChZHZCYx/yag6LbRw==",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=6.9.0"
++      }
++    },
++    "node_modules/@babel/core": {
++      "version": "7.29.19",
++      "resolved": "https://registry.npmjs.org/@babel/core/-/core-7.29.19.tgz",
++      "integrity": "sha512-NX8UhmsppfWGTOgqJBs5XF4NopcF8/7kKvFm+1DieVDt+58Jg/rzHkERYvnipkQ/CaYuDlMOY0XpHLQuiAIRPw==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/code-frame": "^7.29.17",
++        "@babel/generator": "^7.29.19",
++        "@babel/helper-compilation-targets": "^7.29.17",
++        "@babel/helper-module-transforms": "^7.29.17",
++        "@babel/helpers": "^7.29.19",
++        "@babel/parser": "^7.29.19",
++        "@babel/template": "^7.29.17",
++        "@babel/traverse": "^7.29.18",
++        "@babel/types": "^7.29.18",
++        "@jridgewell/remapping": "^2.3.5",
++        "convert-source-map": "^2.0.0",
++        "debug": "^4.1.0",
++        "gensync": "^1.0.0-beta.2",
++        "json5": "^2.2.3",
++        "semver": "^6.3.1"
++      },
++      "engines": {
++        "node": ">=6.9.0"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/babel"
++      }
++    },
++    "node_modules/@babel/generator": {
++      "version": "7.29.19",
++      "resolved": "https://registry.npmjs.org/@babel/generator/-/generator-7.29.19.tgz",
++      "integrity": "sha512-P2hbWVD3zUH/mqEj1AfNmyVcyWsSlTP1UyEIY9rd1fGjtapJR07DHIOvAGvDsgownmx/TUGK47MB1hbl3hIf7g==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/parser": "^7.29.19",
++        "@babel/types": "^7.29.18",
++        "@jridgewell/gen-mapping": "^0.3.12",
++        "@jridgewell/trace-mapping": "^0.3.28",
++        "jsesc": "^3.0.2"
++      },
++      "engines": {
++        "node": ">=6.9.0"
++      }
++    },
++    "node_modules/@babel/helper-compilation-targets": {
++      "version": "7.29.17",
++      "resolved": "https://registry.npmjs.org/@babel/helper-compilation-targets/-/helper-compilation-targets-7.29.17.tgz",
++      "integrity": "sha512-6uFqkZstBw0lSRaEr/7HNuqURHubX4BvnN0FbbIBNFa5/nUcKLp5AFubCcUlbik9mI/Ztsz3mdjjpqoF3dVqrA==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/compat-data": "^7.29.17",
++        "@babel/helper-validator-option": "^7.29.17",
++        "browserslist": "^4.24.0",
++        "lru-cache": "^5.1.1",
++        "semver": "^6.3.1"
++      },
++      "engines": {
++        "node": ">=6.9.0"
++      }
++    },
++    "node_modules/@babel/helper-globals": {
++      "version": "7.29.17",
++      "resolved": "https://registry.npmjs.org/@babel/helper-globals/-/helper-globals-7.29.17.tgz",
++      "integrity": "sha512-SeQUwFlH8hH1vjUmBFeqwxt6Nsjp01MKEZOtZPJ86lpA4GBdb/o0dShjC+Awf7v74/+84KIL1RiJ4TOJj6gU+A==",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=6.9.0"
++      }
++    },
++    "node_modules/@babel/helper-module-imports": {
++      "version": "7.29.17",
++      "resolved": "https://registry.npmjs.org/@babel/helper-module-imports/-/helper-module-imports-7.29.17.tgz",
++      "integrity": "sha512-bLxkfvUEHeWShbadKTm7EfDCkosXZh6PjWEa9bYiCuob24c0nm388ara2Hz6KisGaXe+XCsi6VyfJNSJjeUUwg==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/traverse": "^7.29.17",
++        "@babel/types": "^7.29.17"
++      },
++      "engines": {
++        "node": ">=6.9.0"
++      }
++    },
++    "node_modules/@babel/helper-module-transforms": {
++      "version": "7.29.17",
++      "resolved": "https://registry.npmjs.org/@babel/helper-module-transforms/-/helper-module-transforms-7.29.17.tgz",
++      "integrity": "sha512-eY/pAYlV7pC5biPmW0M7fDqv1D+opqI0Ioa6OQeg0AV3465b8K8g9I9fvZIV11u35f7jU6q5RXYlUD6k4QLC3w==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/helper-module-imports": "^7.29.17",
++        "@babel/helper-validator-identifier": "^7.29.17",
++        "@babel/traverse": "^7.29.17"
++      },
++      "engines": {
++        "node": ">=6.9.0"
++      },
++      "peerDependencies": {
++        "@babel/core": "^7.0.0"
++      }
++    },
++    "node_modules/@babel/helper-plugin-utils": {
++      "version": "7.29.17",
++      "resolved": "https://registry.npmjs.org/@babel/helper-plugin-utils/-/helper-plugin-utils-7.29.17.tgz",
++      "integrity": "sha512-pdztM6tDPJu52CYy07frAD1XpDAvndtxPhPyehcarNv5Pyq5hutWmTVXd0XIPaI749vUIJ+vxG6KYWoVExn+lg==",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=6.9.0"
++      }
++    },
++    "node_modules/@babel/helper-string-parser": {
++      "version": "7.29.17",
++      "resolved": "https://registry.npmjs.org/@babel/helper-string-parser/-/helper-string-parser-7.29.17.tgz",
++      "integrity": "sha512-iY5lvqFhfgMXp4o4zWads4NvQZXizBxzCoADPOgFMcMwk1XefAdBJbc9i1y94aflY57lokjOjRTa3AOOW9R7BQ==",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=6.9.0"
++      }
++    },
++    "node_modules/@babel/helper-validator-identifier": {
++      "version": "7.29.17",
++      "resolved": "https://registry.npmjs.org/@babel/helper-validator-identifier/-/helper-validator-identifier-7.29.17.tgz",
++      "integrity": "sha512-AG+olLB+teKhkQ2WYJeaZqJwNLjtWTz1waQIP/tEYITzVzpdHLP7IXx2c/bH2JTsNCgvWlkqdCv91xcb8lul8Q==",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=6.9.0"
++      }
++    },
++    "node_modules/@babel/helper-validator-option": {
++      "version": "7.29.17",
++      "resolved": "https://registry.npmjs.org/@babel/helper-validator-option/-/helper-validator-option-7.29.17.tgz",
++      "integrity": "sha512-Pr+bjfbd4TYVax16KyHVyElTnid5nbWQWQvA/dPlESoKVZ8B4eTAUhoqug/mtD9hWAEgIQIOyvjUBMI9HjdrGw==",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=6.9.0"
++      }
++    },
++    "node_modules/@babel/helpers": {
++      "version": "7.29.19",
++      "resolved": "https://registry.npmjs.org/@babel/helpers/-/helpers-7.29.19.tgz",
++      "integrity": "sha512-osRuTm8SyA/jYg/+FlamAvYnCxFI89Br9nFOzDCCQrhS7pa/Z017V4E539cQux5AWtbFm4Od2SAqBAbbX2dA4w==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/template": "^7.29.17",
++        "@babel/types": "^7.29.18"
++      },
++      "engines": {
++        "node": ">=6.9.0"
++      }
++    },
++    "node_modules/@babel/parser": {
++      "version": "7.29.19",
++      "resolved": "https://registry.npmjs.org/@babel/parser/-/parser-7.29.19.tgz",
++      "integrity": "sha512-zLFoY8ICIT25yZLAN+y6TwE6B2tCqS0N68EKlsIIaF+7l2uYt10aytozcrz8rd3NIyYSJmDPw1cGmsHj0ePprg==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/types": "^7.29.18"
++      },
++      "bin": {
++        "parser": "bin/babel-parser.js"
++      },
++      "engines": {
++        "node": ">=6.0.0"
++      }
++    },
++    "node_modules/@babel/plugin-transform-react-jsx-self": {
++      "version": "7.29.7",
++      "resolved": "https://registry.npmjs.org/@babel/plugin-transform-react-jsx-self/-/plugin-transform-react-jsx-self-7.29.7.tgz",
++      "integrity": "sha512-TL0hMc9xzy86VD31nUiwzd5otRAcyEPcsegCxolO0PvcXuH1v0kECe/UIznYFihpkvU5wg/jk4v0TTEFfm53fw==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/helper-plugin-utils": "^7.29.7"
++      },
++      "engines": {
++        "node": ">=6.9.0"
++      },
++      "peerDependencies": {
++        "@babel/core": "^7.0.0-0"
++      }
++    },
++    "node_modules/@babel/plugin-transform-react-jsx-source": {
++      "version": "7.29.7",
++      "resolved": "https://registry.npmjs.org/@babel/plugin-transform-react-jsx-source/-/plugin-transform-react-jsx-source-7.29.7.tgz",
++      "integrity": "sha512-06IyK09H3wi4cGbhDBwp5gUGo0IKtnYa8tyTiephirPCK6fbobVGiXMMI5zLQ4aKEYP3wZ3ArU44o+8KMrSG/Q==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/helper-plugin-utils": "^7.29.7"
++      },
++      "engines": {
++        "node": ">=6.9.0"
++      },
++      "peerDependencies": {
++        "@babel/core": "^7.0.0-0"
++      }
++    },
++    "node_modules/@babel/runtime": {
++      "version": "7.29.19",
++      "resolved": "https://registry.npmjs.org/@babel/runtime/-/runtime-7.29.19.tgz",
++      "integrity": "sha512-+JezpAGYSxs8/Yd+4fNxF/LkLzqd/YXn6RGpTsU4peX1EhXkUUYJ/A4fgEDh74BRCaznV/1jaN7ovUS+xN/Hbg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=6.9.0"
++      }
++    },
++    "node_modules/@babel/template": {
++      "version": "7.29.17",
++      "resolved": "https://registry.npmjs.org/@babel/template/-/template-7.29.17.tgz",
++      "integrity": "sha512-D4nOLKOzIBwn7/Z78h3UPEwzFObmPVTukBJ9+63BijgMVeLj6mQ77FJb6YCZ4QBo6VjAk/yj4QnpKusTcBy6vA==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/code-frame": "^7.29.17",
++        "@babel/parser": "^7.29.17",
++        "@babel/types": "^7.29.17"
++      },
++      "engines": {
++        "node": ">=6.9.0"
++      }
++    },
++    "node_modules/@babel/traverse": {
++      "version": "7.29.18",
++      "resolved": "https://registry.npmjs.org/@babel/traverse/-/traverse-7.29.18.tgz",
++      "integrity": "sha512-4d9bEGBJqWmJAih7+fkSQQIzcnmzhXhk4Y7s3iBNj+EMBN/IkmX//3wa0HG0hH4vzf0oJfbqg0FWCmVn7rTFAQ==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/code-frame": "^7.29.17",
++        "@babel/generator": "^7.29.17",
++        "@babel/helper-globals": "^7.29.17",
++        "@babel/parser": "^7.29.18",
++        "@babel/template": "^7.29.17",
++        "@babel/types": "^7.29.18",
++        "debug": "^4.3.1"
++      },
++      "engines": {
++        "node": ">=6.9.0"
++      }
++    },
++    "node_modules/@babel/types": {
++      "version": "7.29.18",
++      "resolved": "https://registry.npmjs.org/@babel/types/-/types-7.29.18.tgz",
++      "integrity": "sha512-mE7CnaDw8d6YZeACu9N6OVAI/XJ0G4QmWGBfQ0jC+1UOvZheAwPeygLhDZ1sCce9lR4q/NuCfa4r6Jqs86Mgcg==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/helper-string-parser": "^7.29.17",
++        "@babel/helper-validator-identifier": "^7.29.17"
++      },
++      "engines": {
++        "node": ">=6.9.0"
++      }
++    },
++    "node_modules/@esbuild/aix-ppc64": {
++      "version": "0.21.5",
++      "resolved": "https://registry.npmjs.org/@esbuild/aix-ppc64/-/aix-ppc64-0.21.5.tgz",
++      "integrity": "sha512-1SDgH6ZSPTlggy1yI6+Dbkiz8xzpHJEVAlF/AM1tHPLsf5STom9rwtjE4hKAF20FfXXNTFqEYXyJNWh1GiZedQ==",
++      "cpu": [
++        "ppc64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "aix"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/android-arm": {
++      "version": "0.21.5",
++      "resolved": "https://registry.npmjs.org/@esbuild/android-arm/-/android-arm-0.21.5.tgz",
++      "integrity": "sha512-vCPvzSjpPHEi1siZdlvAlsPxXl7WbOVUBBAowWug4rJHb68Ox8KualB+1ocNvT5fjv6wpkX6o/iEpbDrf68zcg==",
++      "cpu": [
++        "arm"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "android"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/android-arm64": {
++      "version": "0.21.5",
++      "resolved": "https://registry.npmjs.org/@esbuild/android-arm64/-/android-arm64-0.21.5.tgz",
++      "integrity": "sha512-c0uX9VAUBQ7dTDCjq+wdyGLowMdtR/GoC2U5IYk/7D1H1JYC0qseD7+11iMP2mRLN9RcCMRcjC4YMclCzGwS/A==",
++      "cpu": [
++        "arm64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "android"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/android-x64": {
++      "version": "0.21.5",
++      "resolved": "https://registry.npmjs.org/@esbuild/android-x64/-/android-x64-0.21.5.tgz",
++      "integrity": "sha512-D7aPRUUNHRBwHxzxRvp856rjUHRFW1SdQATKXH2hqA0kAZb1hKmi02OpYRacl0TxIGz/ZmXWlbZgjwWYaCakTA==",
++      "cpu": [
++        "x64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "android"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/darwin-arm64": {
++      "version": "0.21.5",
++      "resolved": "https://registry.npmjs.org/@esbuild/darwin-arm64/-/darwin-arm64-0.21.5.tgz",
++      "integrity": "sha512-DwqXqZyuk5AiWWf3UfLiRDJ5EDd49zg6O9wclZ7kUMv2WRFr4HKjXp/5t8JZ11QbQfUS6/cRCKGwYhtNAY88kQ==",
++      "cpu": [
++        "arm64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "darwin"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/darwin-x64": {
++      "version": "0.21.5",
++      "resolved": "https://registry.npmjs.org/@esbuild/darwin-x64/-/darwin-x64-0.21.5.tgz",
++      "integrity": "sha512-se/JjF8NlmKVG4kNIuyWMV/22ZaerB+qaSi5MdrXtd6R08kvs2qCN4C09miupktDitvh8jRFflwGFBQcxZRjbw==",
++      "cpu": [
++        "x64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "darwin"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/freebsd-arm64": {
++      "version": "0.21.5",
++      "resolved": "https://registry.npmjs.org/@esbuild/freebsd-arm64/-/freebsd-arm64-0.21.5.tgz",
++      "integrity": "sha512-5JcRxxRDUJLX8JXp/wcBCy3pENnCgBR9bN6JsY4OmhfUtIHe3ZW0mawA7+RDAcMLrMIZaf03NlQiX9DGyB8h4g==",
++      "cpu": [
++        "arm64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "freebsd"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/freebsd-x64": {
++      "version": "0.21.5",
++      "resolved": "https://registry.npmjs.org/@esbuild/freebsd-x64/-/freebsd-x64-0.21.5.tgz",
++      "integrity": "sha512-J95kNBj1zkbMXtHVH29bBriQygMXqoVQOQYA+ISs0/2l3T9/kj42ow2mpqerRBxDJnmkUDCaQT/dfNXWX/ZZCQ==",
++      "cpu": [
++        "x64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "freebsd"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/linux-arm": {
++      "version": "0.21.5",
++      "resolved": "https://registry.npmjs.org/@esbuild/linux-arm/-/linux-arm-0.21.5.tgz",
++      "integrity": "sha512-bPb5AHZtbeNGjCKVZ9UGqGwo8EUu4cLq68E95A53KlxAPRmUyYv2D6F0uUI65XisGOL1hBP5mTronbgo+0bFcA==",
++      "cpu": [
++        "arm"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "linux"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/linux-arm64": {
++      "version": "0.21.5",
++      "resolved": "https://registry.npmjs.org/@esbuild/linux-arm64/-/linux-arm64-0.21.5.tgz",
++      "integrity": "sha512-ibKvmyYzKsBeX8d8I7MH/TMfWDXBF3db4qM6sy+7re0YXya+K1cem3on9XgdT2EQGMu4hQyZhan7TeQ8XkGp4Q==",
++      "cpu": [
++        "arm64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "linux"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/linux-ia32": {
++      "version": "0.21.5",
++      "resolved": "https://registry.npmjs.org/@esbuild/linux-ia32/-/linux-ia32-0.21.5.tgz",
++      "integrity": "sha512-YvjXDqLRqPDl2dvRODYmmhz4rPeVKYvppfGYKSNGdyZkA01046pLWyRKKI3ax8fbJoK5QbxblURkwK/MWY18Tg==",
++      "cpu": [
++        "ia32"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "linux"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/linux-loong64": {
++      "version": "0.21.5",
++      "resolved": "https://registry.npmjs.org/@esbuild/linux-loong64/-/linux-loong64-0.21.5.tgz",
++      "integrity": "sha512-uHf1BmMG8qEvzdrzAqg2SIG/02+4/DHB6a9Kbya0XDvwDEKCoC8ZRWI5JJvNdUjtciBGFQ5PuBlpEOXQj+JQSg==",
++      "cpu": [
++        "loong64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "linux"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/linux-mips64el": {
++      "version": "0.21.5",
++      "resolved": "https://registry.npmjs.org/@esbuild/linux-mips64el/-/linux-mips64el-0.21.5.tgz",
++      "integrity": "sha512-IajOmO+KJK23bj52dFSNCMsz1QP1DqM6cwLUv3W1QwyxkyIWecfafnI555fvSGqEKwjMXVLokcV5ygHW5b3Jbg==",
++      "cpu": [
++        "mips64el"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "linux"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/linux-ppc64": {
++      "version": "0.21.5",
++      "resolved": "https://registry.npmjs.org/@esbuild/linux-ppc64/-/linux-ppc64-0.21.5.tgz",
++      "integrity": "sha512-1hHV/Z4OEfMwpLO8rp7CvlhBDnjsC3CttJXIhBi+5Aj5r+MBvy4egg7wCbe//hSsT+RvDAG7s81tAvpL2XAE4w==",
++      "cpu": [
++        "ppc64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "linux"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/linux-riscv64": {
++      "version": "0.21.5",
++      "resolved": "https://registry.npmjs.org/@esbuild/linux-riscv64/-/linux-riscv64-0.21.5.tgz",
++      "integrity": "sha512-2HdXDMd9GMgTGrPWnJzP2ALSokE/0O5HhTUvWIbD3YdjME8JwvSCnNGBnTThKGEB91OZhzrJ4qIIxk/SBmyDDA==",
++      "cpu": [
++        "riscv64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "linux"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/linux-s390x": {
++      "version": "0.21.5",
++      "resolved": "https://registry.npmjs.org/@esbuild/linux-s390x/-/linux-s390x-0.21.5.tgz",
++      "integrity": "sha512-zus5sxzqBJD3eXxwvjN1yQkRepANgxE9lgOW2qLnmr8ikMTphkjgXu1HR01K4FJg8h1kEEDAqDcZQtbrRnB41A==",
++      "cpu": [
++        "s390x"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "linux"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/linux-x64": {
++      "version": "0.21.5",
++      "resolved": "https://registry.npmjs.org/@esbuild/linux-x64/-/linux-x64-0.21.5.tgz",
++      "integrity": "sha512-1rYdTpyv03iycF1+BhzrzQJCdOuAOtaqHTWJZCWvijKD2N5Xu0TtVC8/+1faWqcP9iBCWOmjmhoH94dH82BxPQ==",
++      "cpu": [
++        "x64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "linux"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/netbsd-x64": {
++      "version": "0.21.5",
++      "resolved": "https://registry.npmjs.org/@esbuild/netbsd-x64/-/netbsd-x64-0.21.5.tgz",
++      "integrity": "sha512-Woi2MXzXjMULccIwMnLciyZH4nCIMpWQAs049KEeMvOcNADVxo0UBIQPfSmxB3CWKedngg7sWZdLvLczpe0tLg==",
++      "cpu": [
++        "x64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "netbsd"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/openbsd-x64": {
++      "version": "0.21.5",
++      "resolved": "https://registry.npmjs.org/@esbuild/openbsd-x64/-/openbsd-x64-0.21.5.tgz",
++      "integrity": "sha512-HLNNw99xsvx12lFBUwoT8EVCsSvRNDVxNpjZ7bPn947b8gJPzeHWyNVhFsaerc0n3TsbOINvRP2byTZ5LKezow==",
++      "cpu": [
++        "x64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "openbsd"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/sunos-x64": {
++      "version": "0.21.5",
++      "resolved": "https://registry.npmjs.org/@esbuild/sunos-x64/-/sunos-x64-0.21.5.tgz",
++      "integrity": "sha512-6+gjmFpfy0BHU5Tpptkuh8+uw3mnrvgs+dSPQXQOv3ekbordwnzTVEb4qnIvQcYXq6gzkyTnoZ9dZG+D4garKg==",
++      "cpu": [
++        "x64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "sunos"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/win32-arm64": {
++      "version": "0.21.5",
++      "resolved": "https://registry.npmjs.org/@esbuild/win32-arm64/-/win32-arm64-0.21.5.tgz",
++      "integrity": "sha512-Z0gOTd75VvXqyq7nsl93zwahcTROgqvuAcYDUr+vOv8uHhNSKROyU961kgtCD1e95IqPKSQKH7tBTslnS3tA8A==",
++      "cpu": [
++        "arm64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "win32"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/win32-ia32": {
++      "version": "0.21.5",
++      "resolved": "https://registry.npmjs.org/@esbuild/win32-ia32/-/win32-ia32-0.21.5.tgz",
++      "integrity": "sha512-SWXFF1CL2RVNMaVs+BBClwtfZSvDgtL//G/smwAc5oVK/UPu2Gu9tIaRgFmYFFKrmg3SyAjSrElf0TiJ1v8fYA==",
++      "cpu": [
++        "ia32"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "win32"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@esbuild/win32-x64": {
++      "version": "0.21.5",
++      "resolved": "https://registry.npmjs.org/@esbuild/win32-x64/-/win32-x64-0.21.5.tgz",
++      "integrity": "sha512-tQd/1efJuzPC6rCFwEvLtci/xNFcTZknmXs98FYDfGE4wP9ClFV98nyKrzJKVPMhdDnjzLhdUyMX4PsQAPjwIw==",
++      "cpu": [
++        "x64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "win32"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@jridgewell/gen-mapping": {
++      "version": "0.3.13",
++      "resolved": "https://registry.npmjs.org/@jridgewell/gen-mapping/-/gen-mapping-0.3.13.tgz",
++      "integrity": "sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@jridgewell/sourcemap-codec": "^1.5.0",
++        "@jridgewell/trace-mapping": "^0.3.24"
++      }
++    },
++    "node_modules/@jridgewell/remapping": {
++      "version": "2.3.5",
++      "resolved": "https://registry.npmjs.org/@jridgewell/remapping/-/remapping-2.3.5.tgz",
++      "integrity": "sha512-LI9u/+laYG4Ds1TDKSJW2YPrIlcVYOwi2fUC6xB43lueCjgxV4lffOCZCtYFiH6TNOX+tQKXx97T4IKHbhyHEQ==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@jridgewell/gen-mapping": "^0.3.5",
++        "@jridgewell/trace-mapping": "^0.3.24"
++      }
++    },
++    "node_modules/@jridgewell/resolve-uri": {
++      "version": "3.1.3",
++      "resolved": "https://registry.npmjs.org/@jridgewell/resolve-uri/-/resolve-uri-3.1.3.tgz",
++      "integrity": "sha512-lhTtjtoEArWBjismtfS761S9Hlyn+nIZqOZVYoZ1Xn82PMNMVnk+jj/NhC4fAXGTs7ydONcJiR5vyQBTMDu27g==",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=6.0.0"
++      }
++    },
++    "node_modules/@jridgewell/sourcemap-codec": {
++      "version": "1.6.0",
++      "resolved": "https://registry.npmjs.org/@jridgewell/sourcemap-codec/-/sourcemap-codec-1.6.0.tgz",
++      "integrity": "sha512-T7jf+5zgsZHwNJ4lvQ7/aezbyk0nNX+zJVWpmHA7VYsEx7a7qr5Rg5IbtJFqkgze5Y2sruq1RUY8Q837Od7iFw==",
++      "dev": true,
++      "license": "MIT"
++    },
++    "node_modules/@jridgewell/trace-mapping": {
++      "version": "0.3.31",
++      "resolved": "https://registry.npmjs.org/@jridgewell/trace-mapping/-/trace-mapping-0.3.31.tgz",
++      "integrity": "sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@jridgewell/resolve-uri": "^3.1.0",
++        "@jridgewell/sourcemap-codec": "^1.4.14"
++      }
++    },
++    "node_modules/@rolldown/pluginutils": {
++      "version": "1.0.0-beta.27",
++      "resolved": "https://registry.npmjs.org/@rolldown/pluginutils/-/pluginutils-1.0.0-beta.27.tgz",
++      "integrity": "sha512-+d0F4MKMCbeVUJwG96uQ4SgAznZNSq93I3V+9NHA4OpvqG8mRCpGdKmK8l/dl02h2CCDHwW2FqilnTyDcAnqjA==",
++      "dev": true,
++      "license": "MIT"
++    },
++    "node_modules/@rollup/rollup-android-arm-eabi": {
++      "version": "4.70.2",
++      "resolved": "https://registry.npmjs.org/@rollup/rollup-android-arm-eabi/-/rollup-android-arm-eabi-4.70.2.tgz",
++      "integrity": "sha512-t2ZuK7AkeKqvSJFy2O48RnHVSCap7dx8B6F4WX31qNixIzjA5W/6y8biD/TYzQIUS1RGXULS9aN/QTladNYvBg==",
++      "cpu": [
++        "arm"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "android"
++      ]
++    },
++    "node_modules/@rollup/rollup-android-arm64": {
++      "version": "4.70.2",
++      "resolved": "https://registry.npmjs.org/@rollup/rollup-android-arm64/-/rollup-android-arm64-4.70.2.tgz",
++      "integrity": "sha512-jP0PcyRFimL5Nk7IUIfskwJUUTA27laEKbt354EEfr9kekXYK+0UbNdwlBDiyGjiU/ZGZ15ojlfnWxGwdko6DQ==",
++      "cpu": [
++        "arm64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "android"
++      ]
++    },
++    "node_modules/@rollup/rollup-android-x64": {
++      "version": "4.70.2",
++      "resolved": "https://registry.npmjs.org/@rollup/rollup-android-x64/-/rollup-android-x64-4.70.2.tgz",
++      "integrity": "sha512-oRZrsnMrE5a0kiXKpuPkHdRfyh+w/3hskWqBqkNeMHzfl8nclIro65G8qPaeOC/wAY6m7XyY05KqKB5jqVEM9g==",
++      "cpu": [
++        "x64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "android"
++      ]
++    },
++    "node_modules/@rollup/rollup-darwin-arm64": {
++      "version": "4.70.2",
++      "resolved": "https://registry.npmjs.org/@rollup/rollup-darwin-arm64/-/rollup-darwin-arm64-4.70.2.tgz",
++      "integrity": "sha512-SSb71kxLAJB3Vn7Va5DMkviXTWlUbpHIyzC3LsEbogNpmfPTXQ1REyUWvBVDi39R5Qic0OuVvGnJolvFDkTEgw==",
++      "cpu": [
++        "arm64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "darwin"
++      ]
++    },
++    "node_modules/@rollup/rollup-darwin-x64": {
++      "version": "4.70.2",
++      "resolved": "https://registry.npmjs.org/@rollup/rollup-darwin-x64/-/rollup-darwin-x64-4.70.2.tgz",
++      "integrity": "sha512-rMqxfwXSb40YaUaK4hdLjHqueQ2l318ZZiqkpLF34jsLVEsFtEvqxaQd9FLIEQOn5tXbJq4stCHlIzwIectQGA==",
++      "cpu": [
++        "x64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "darwin"
++      ]
++    },
++    "node_modules/@rollup/rollup-freebsd-arm64": {
++      "version": "4.70.2",
++      "resolved": "https://registry.npmjs.org/@rollup/rollup-freebsd-arm64/-/rollup-freebsd-arm64-4.70.2.tgz",
++      "integrity": "sha512-k0cnYvbz44PjXrw14S1+4Q6qaEkYVo3XA6udL/OEh20g4lYA36E7KHeuOz4BNocfXgoj6Bj4tfTQ2xjBcN9d3w==",
++      "cpu": [
++        "arm64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "freebsd"
++      ]
++    },
++    "node_modules/@rollup/rollup-freebsd-x64": {
++      "version": "4.70.2",
++      "resolved": "https://registry.npmjs.org/@rollup/rollup-freebsd-x64/-/rollup-freebsd-x64-4.70.2.tgz",
++      "integrity": "sha512-F+yoIX6eYyAaNVq36UxCsl8U836xPPUKhtWzkMRVn6NJ3S0ayjoLk6/ulHt+tcLHnTTjjq6N41Cct/Xjt4OR3w==",
++      "cpu": [
++        "x64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "freebsd"
++      ]
++    },
++    "node_modules/@rollup/rollup-linux-arm-gnueabihf": {
++      "version": "4.70.2",
++      "resolved": "https://registry.npmjs.org/@rollup/rollup-linux-arm-gnueabihf/-/rollup-linux-arm-gnueabihf-4.70.2.tgz",
++      "integrity": "sha512-bNdH6+RTsUWe/VvRyllqLPaCR4yTe9IDRGRCghmOG+DU6AB8GoDmKzXk1ubX7mflMg+RrJac4lEfo2jtESvO6Q==",
++      "cpu": [
++        "arm"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "linux"
++      ]
++    },
++    "node_modules/@rollup/rollup-linux-arm-musleabihf": {
++      "version": "4.70.2",
++      "resolved": "https://registry.npmjs.org/@rollup/rollup-linux-arm-musleabihf/-/rollup-linux-arm-musleabihf-4.70.2.tgz",
++      "integrity": "sha512-8/i0QBmJPpo7ra6G+qrT1wonA6VOwlSLrco6omUAkO/t7h26KBt+QY8EJ+rkjl3abZXv+VepFFlDpIMPQpOz4w==",
++      "cpu": [
++        "arm"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "linux"
++      ]
++    },
++    "node_modules/@rollup/rollup-linux-arm64-gnu": {
++      "version": "4.70.2",
++      "resolved": "https://registry.npmjs.org/@rollup/rollup-linux-arm64-gnu/-/rollup-linux-arm64-gnu-4.70.2.tgz",
++      "integrity": "sha512-7N0oODcfehRXWASTezdL9XyuhWW5i1r8oLXF35NjzZQ6ZN5ibLl6LhXXdWBp7c+HjHk/NX8I2KBNYeNC6CbN1g==",
++      "cpu": [
++        "arm64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "linux"
++      ]
++    },
++    "node_modules/@rollup/rollup-linux-arm64-musl": {
++      "version": "4.70.2",
++      "resolved": "https://registry.npmjs.org/@rollup/rollup-linux-arm64-musl/-/rollup-linux-arm64-musl-4.70.2.tgz",
++      "integrity": "sha512-Et8LnMUk04f8yTmr/KRFb0oLdvXGWdgvX9Q5irj9DjSfTYskxNKL4pGGFyjixvEwliGfa9xV+MwLTnBLZWIYLA==",
++      "cpu": [
++        "arm64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "linux"
++      ]
++    },
++    "node_modules/@rollup/rollup-linux-loong64-gnu": {
++      "version": "4.70.2",
++      "resolved": "https://registry.npmjs.org/@rollup/rollup-linux-loong64-gnu/-/rollup-linux-loong64-gnu-4.70.2.tgz",
++      "integrity": "sha512-lX8bDV1bXTnlcPfH8pNFsUQA1Tvv2I3tT4955LIfbeGOULC94YghMRX0QOggCLsMih/CrJ9iGX48GTHCdbGJTA==",
++      "cpu": [
++        "loong64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "linux"
++      ]
++    },
++    "node_modules/@rollup/rollup-linux-loong64-musl": {
++      "version": "4.70.2",
++      "resolved": "https://registry.npmjs.org/@rollup/rollup-linux-loong64-musl/-/rollup-linux-loong64-musl-4.70.2.tgz",
++      "integrity": "sha512-c6LMfmO1YWzVUH7UYVuvDlwHwTa6viSp8oANofp/Dj/0/5r4qwGpoBMeIA8+aM3tKkigCHSj8VXud8LiLwfEdA==",
++      "cpu": [
++        "loong64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "linux"
++      ]
++    },
++    "node_modules/@rollup/rollup-linux-ppc64-gnu": {
++      "version": "4.70.2",
++      "resolved": "https://registry.npmjs.org/@rollup/rollup-linux-ppc64-gnu/-/rollup-linux-ppc64-gnu-4.70.2.tgz",
++      "integrity": "sha512-hJplgP3RF5eHYL7KiXfbWifJLkKps6Pu520lW8BzAtXlbzjf0IieSwOeF6ox9vrvJNfmwLoWcoc3rOTgKvT+qA==",
++      "cpu": [
++        "ppc64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "linux"
++      ]
++    },
++    "node_modules/@rollup/rollup-linux-ppc64-musl": {
++      "version": "4.70.2",
++      "resolved": "https://registry.npmjs.org/@rollup/rollup-linux-ppc64-musl/-/rollup-linux-ppc64-musl-4.70.2.tgz",
++      "integrity": "sha512-DRilJxV94TEQrSQffjjlW/KlgTjkQULqAp2cxhqgXgfm7Mhzy6KpKIsDMLBkKscbvFo/PQH5TUsSZqlPna478g==",
++      "cpu": [
++        "ppc64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "linux"
++      ]
++    },
++    "node_modules/@rollup/rollup-linux-riscv64-gnu": {
++      "version": "4.70.2",
++      "resolved": "https://registry.npmjs.org/@rollup/rollup-linux-riscv64-gnu/-/rollup-linux-riscv64-gnu-4.70.2.tgz",
++      "integrity": "sha512-x/Ue14TIOJmUvggQ+feDEqqgl/8ZW6gxyu7O4SU8hepVTQxdOzDh2ZQ5UVPtnKW7V1I9ht2Wkj8byq9r6rOmZw==",
++      "cpu": [
++        "riscv64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "linux"
++      ]
++    },
++    "node_modules/@rollup/rollup-linux-riscv64-musl": {
++      "version": "4.70.2",
++      "resolved": "https://registry.npmjs.org/@rollup/rollup-linux-riscv64-musl/-/rollup-linux-riscv64-musl-4.70.2.tgz",
++      "integrity": "sha512-3Taz86JM+x34Zf+BJuPHRwMYLJCjaGDlF3gJ9LbX0xnkccKnEyKXbdqkBED77ycb+PRzJ+S69dupqXafjA6ofg==",
++      "cpu": [
++        "riscv64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "linux"
++      ]
++    },
++    "node_modules/@rollup/rollup-linux-s390x-gnu": {
++      "version": "4.70.2",
++      "resolved": "https://registry.npmjs.org/@rollup/rollup-linux-s390x-gnu/-/rollup-linux-s390x-gnu-4.70.2.tgz",
++      "integrity": "sha512-da6V4yX6vkGnOc+WoXzUeM4iRegANMay6avayeqbJpollnFjtZP7B5yJ5t1uf8XOW92dy123qY2p+HSqIN9qYA==",
++      "cpu": [
++        "s390x"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "linux"
++      ]
++    },
++    "node_modules/@rollup/rollup-linux-x64-gnu": {
++      "version": "4.70.2",
++      "resolved": "https://registry.npmjs.org/@rollup/rollup-linux-x64-gnu/-/rollup-linux-x64-gnu-4.70.2.tgz",
++      "integrity": "sha512-CSinGpzV571qR8QVGzfWCcI2HTuy6iIA/xyJslHbaG10Cv4nD7aGklxLwJNozEmE6kxe2zPsKp1MC2HTW73meA==",
++      "cpu": [
++        "x64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "linux"
++      ]
++    },
++    "node_modules/@rollup/rollup-linux-x64-musl": {
++      "version": "4.70.2",
++      "resolved": "https://registry.npmjs.org/@rollup/rollup-linux-x64-musl/-/rollup-linux-x64-musl-4.70.2.tgz",
++      "integrity": "sha512-uhtiRvJqcPLps5d/TvZYrABzf4ZRmJf3iTxy5cvTK1PtoQpGQ6EWiYobTEDm1eeCV9JkUbw/aP4hnH1fgbQDMA==",
++      "cpu": [
++        "x64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "linux"
++      ]
++    },
++    "node_modules/@rollup/rollup-openbsd-x64": {
++      "version": "4.70.2",
++      "resolved": "https://registry.npmjs.org/@rollup/rollup-openbsd-x64/-/rollup-openbsd-x64-4.70.2.tgz",
++      "integrity": "sha512-Bza72d37IuR+udHsNpFsWkKbN5p1/31F7+TGNs5hTaEs1WUMz/eqiOqE1biRbN3UI6aFwTlEhzimm1zBPbV/1Q==",
++      "cpu": [
++        "x64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "openbsd"
++      ]
++    },
++    "node_modules/@rollup/rollup-openharmony-arm64": {
++      "version": "4.70.2",
++      "resolved": "https://registry.npmjs.org/@rollup/rollup-openharmony-arm64/-/rollup-openharmony-arm64-4.70.2.tgz",
++      "integrity": "sha512-GvguwhdgW8jvTalttw70lDBA9Jtv3QFtx0jwuXVBVE9OlWYsF11ZruXzt0+3sGvYvoO6+cpHUyf3NuZrQOMw2w==",
++      "cpu": [
++        "arm64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "openharmony"
++      ]
++    },
++    "node_modules/@rollup/rollup-win32-arm64-msvc": {
++      "version": "4.70.2",
++      "resolved": "https://registry.npmjs.org/@rollup/rollup-win32-arm64-msvc/-/rollup-win32-arm64-msvc-4.70.2.tgz",
++      "integrity": "sha512-TtDhsLymrOifQgi/U36WI2R0wJp9/HghVfOu8C/OV8VB3Ovx3vhZ3DkZjk+oSzI7e43tO17TMyAFfHiQaBpWHg==",
++      "cpu": [
++        "arm64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "win32"
++      ]
++    },
++    "node_modules/@rollup/rollup-win32-ia32-msvc": {
++      "version": "4.70.2",
++      "resolved": "https://registry.npmjs.org/@rollup/rollup-win32-ia32-msvc/-/rollup-win32-ia32-msvc-4.70.2.tgz",
++      "integrity": "sha512-ZAAaW6BzCpQsd40K9e3cxkIpFlg/3wu55CY4RKyzeDz59ZyWO/oLfkS93H6Bsu93EBIc5a4cz6GE6stoAYf4gQ==",
++      "cpu": [
++        "ia32"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "win32"
++      ]
++    },
++    "node_modules/@rollup/rollup-win32-x64-gnu": {
++      "version": "4.70.2",
++      "resolved": "https://registry.npmjs.org/@rollup/rollup-win32-x64-gnu/-/rollup-win32-x64-gnu-4.70.2.tgz",
++      "integrity": "sha512-HkIOZn435tTnyQBjlXojU32zLcbX+AWOag/t0qezkcOgoSuh5MH3R0dZha1wp9TSFizyq4L2lPij/BlUvaDz9A==",
++      "cpu": [
++        "x64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "win32"
++      ]
++    },
++    "node_modules/@rollup/rollup-win32-x64-msvc": {
++      "version": "4.70.2",
++      "resolved": "https://registry.npmjs.org/@rollup/rollup-win32-x64-msvc/-/rollup-win32-x64-msvc-4.70.2.tgz",
++      "integrity": "sha512-X7FT0rNtt+BsMBV4A3pIK2TRbyfS1LwslTz0qw7cThJ4FUQntijz4DdMpFHE+Xf3bs+L+v1wofO59bSFCNDvHA==",
++      "cpu": [
++        "x64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "win32"
++      ]
++    },
++    "node_modules/@types/babel__core": {
++      "version": "7.20.5",
++      "resolved": "https://registry.npmjs.org/@types/babel__core/-/babel__core-7.20.5.tgz",
++      "integrity": "sha512-qoQprZvz5wQFJwMDqeseRXWv3rqMvhgpbXFfVyWhbx9X47POIA6i/+dXefEmZKoAgOaTdaIgNSMqMIU61yRyzA==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/parser": "^7.20.7",
++        "@babel/types": "^7.20.7",
++        "@types/babel__generator": "*",
++        "@types/babel__template": "*",
++        "@types/babel__traverse": "*"
++      }
++    },
++    "node_modules/@types/babel__generator": {
++      "version": "7.27.1",
++      "resolved": "https://registry.npmjs.org/@types/babel__generator/-/babel__generator-7.27.1.tgz",
++      "integrity": "sha512-KQmpJ5FrfariHVkTg8oN3AGmEaJLXXLLHain6TMy2Y6P+Lak/Kjro0TZUsclHnNYxZVr9d96aPVJ4dj6nTQh2g==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/types": "^7.0.0"
++      }
++    },
++    "node_modules/@types/babel__template": {
++      "version": "7.4.4",
++      "resolved": "https://registry.npmjs.org/@types/babel__template/-/babel__template-7.4.4.tgz",
++      "integrity": "sha512-h/NUaSyG5EyxBIp8YRxo4RMe2/qQgvyowRwVMzhYhBCONbW8PUsg4lkFMrhgZhUe5z3L3MiLDuvyJ/CaPa2A8A==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/parser": "^7.1.0",
++        "@babel/types": "^7.0.0"
++      }
++    },
++    "node_modules/@types/babel__traverse": {
++      "version": "7.28.0",
++      "resolved": "https://registry.npmjs.org/@types/babel__traverse/-/babel__traverse-7.28.0.tgz",
++      "integrity": "sha512-8PvcXf70gTDZBgt9ptxJ8elBeBjcLOAcOtoO/mPJjtji1+CdGbHgm77om1GrsPxsiE+uXIpNSK64UYaIwQXd4Q==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/types": "^7.28.2"
++      }
++    },
++    "node_modules/@types/d3-array": {
++      "version": "3.2.2",
++      "resolved": "https://registry.npmjs.org/@types/d3-array/-/d3-array-3.2.2.tgz",
++      "integrity": "sha512-hOLWVbm7uRza0BYXpIIW5pxfrKe0W+D5lrFiAEYR+pb6w3N2SwSMaJbXdUfSEv+dT4MfHBLtn5js0LAWaO6otw==",
++      "license": "MIT"
++    },
++    "node_modules/@types/d3-color": {
++      "version": "3.1.3",
++      "resolved": "https://registry.npmjs.org/@types/d3-color/-/d3-color-3.1.3.tgz",
++      "integrity": "sha512-iO90scth9WAbmgv7ogoq57O9YpKmFBbmoEoCHDB2xMBY0+/KVrqAaCDyCE16dUspeOvIxFFRI+0sEtqDqy2b4A==",
++      "license": "MIT"
++    },
++    "node_modules/@types/d3-ease": {
++      "version": "3.0.2",
++      "resolved": "https://registry.npmjs.org/@types/d3-ease/-/d3-ease-3.0.2.tgz",
++      "integrity": "sha512-NcV1JjO5oDzoK26oMzbILE6HW7uVXOHLQvHshBUW4UMdZGfiY6v5BeQwh9a9tCzv+CeefZQHJt5SRgK154RtiA==",
++      "license": "MIT"
++    },
++    "node_modules/@types/d3-interpolate": {
++      "version": "3.0.4",
++      "resolved": "https://registry.npmjs.org/@types/d3-interpolate/-/d3-interpolate-3.0.4.tgz",
++      "integrity": "sha512-mgLPETlrpVV1YRJIglr4Ez47g7Yxjl1lj7YKsiMCb27VJH9W8NVM6Bb9d8kkpG/uAQS5AmbA48q2IAolKKo1MA==",
++      "license": "MIT",
++      "dependencies": {
++        "@types/d3-color": "*"
++      }
++    },
++    "node_modules/@types/d3-path": {
++      "version": "3.1.1",
++      "resolved": "https://registry.npmjs.org/@types/d3-path/-/d3-path-3.1.1.tgz",
++      "integrity": "sha512-VMZBYyQvbGmWyWVea0EHs/BwLgxc+MKi1zLDCONksozI4YJMcTt8ZEuIR4Sb1MMTE8MMW49v0IwI5+b7RmfWlg==",
++      "license": "MIT"
++    },
++    "node_modules/@types/d3-scale": {
++      "version": "4.0.9",
++      "resolved": "https://registry.npmjs.org/@types/d3-scale/-/d3-scale-4.0.9.tgz",
++      "integrity": "sha512-dLmtwB8zkAeO/juAMfnV+sItKjlsw2lKdZVVy6LRr0cBmegxSABiLEpGVmSJJ8O08i4+sGR6qQtb6WtuwJdvVw==",
++      "license": "MIT",
++      "dependencies": {
++        "@types/d3-time": "*"
++      }
++    },
++    "node_modules/@types/d3-shape": {
++      "version": "3.2.0",
++      "resolved": "https://registry.npmjs.org/@types/d3-shape/-/d3-shape-3.2.0.tgz",
++      "integrity": "sha512-kVd74ta9eof3eJOvbNd1vGKS/XERRyQbT26Og63hIsvDO84cjD5gEOhsXf26w3FSoNlPVz84DOFcKv/oou+fMw==",
++      "license": "MIT",
++      "dependencies": {
++        "@types/d3-path": "*"
++      }
++    },
++    "node_modules/@types/d3-time": {
++      "version": "3.0.4",
++      "resolved": "https://registry.npmjs.org/@types/d3-time/-/d3-time-3.0.4.tgz",
++      "integrity": "sha512-yuzZug1nkAAaBlBBikKZTgzCeA+k1uy4ZFwWANOfKw5z5LRhV0gNA7gNkKm7HoK+HRN0wX3EkxGk0fpbWhmB7g==",
++      "license": "MIT"
++    },
++    "node_modules/@types/d3-timer": {
++      "version": "3.0.2",
++      "resolved": "https://registry.npmjs.org/@types/d3-timer/-/d3-timer-3.0.2.tgz",
++      "integrity": "sha512-Ps3T8E8dZDam6fUyNiMkekK3XUsaUEik+idO9/YjPtfj2qruF8tFBXS7XhtE4iIXBLxhmLjP3SXpLhVf21I9Lw==",
++      "license": "MIT"
++    },
++    "node_modules/@types/estree": {
++      "version": "1.0.11",
++      "resolved": "https://registry.npmjs.org/@types/estree/-/estree-1.0.11.tgz",
++      "integrity": "sha512-YBdNe5JcjYR0sPhJW1QIeRCmI11YhYvaRuGCs9+WCeTTb+Yhb2BE2XMe5/wAqF10FK5g3+q1PDhQABfT7aX0gg==",
++      "dev": true,
++      "license": "MIT"
++    },
++    "node_modules/@vitejs/plugin-react": {
++      "version": "4.7.0",
++      "resolved": "https://registry.npmjs.org/@vitejs/plugin-react/-/plugin-react-4.7.0.tgz",
++      "integrity": "sha512-gUu9hwfWvvEDBBmgtAowQCojwZmJ5mcLn3aufeCsitijs3+f2NsrPtlAWIR6OPiqljl96GVCUbLe0HyqIpVaoA==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/core": "^7.28.0",
++        "@babel/plugin-transform-react-jsx-self": "^7.27.1",
++        "@babel/plugin-transform-react-jsx-source": "^7.27.1",
++        "@rolldown/pluginutils": "1.0.0-beta.27",
++        "@types/babel__core": "^7.20.5",
++        "react-refresh": "^0.17.0"
++      },
++      "engines": {
++        "node": "^14.18.0 || >=16.0.0"
++      },
++      "peerDependencies": {
++        "vite": "^4.2.0 || ^5.0.0 || ^6.0.0 || ^7.0.0"
++      }
++    },
++    "node_modules/ansi-regex": {
++      "version": "5.0.1",
++      "resolved": "https://registry.npmjs.org/ansi-regex/-/ansi-regex-5.0.1.tgz",
++      "integrity": "sha512-quJQXlTSUGL2LH9SUXo8VwsY4soanhgo6LNSm84E1LBcE8s3O0wpdiRzyR9z/ZZJMlMWv37qOOb9pdJlMUEKFQ==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=8"
++      }
++    },
++    "node_modules/ansi-styles": {
++      "version": "4.3.0",
++      "resolved": "https://registry.npmjs.org/ansi-styles/-/ansi-styles-4.3.0.tgz",
++      "integrity": "sha512-zbB9rCJAT1rbjiVDb2hqKFHNYLxgtk8NURxZ3IZwD3F6NtxbXZQCnnSi1Lkx+IDohdPlFp222wVALIheZJQSEg==",
++      "license": "MIT",
++      "dependencies": {
++        "color-convert": "^2.0.1"
++      },
++      "engines": {
++        "node": ">=8"
++      },
++      "funding": {
++        "url": "https://github.com/chalk/ansi-styles?sponsor=1"
++      }
++    },
++    "node_modules/baseline-browser-mapping": {
++      "version": "2.11.44",
++      "resolved": "https://registry.npmjs.org/baseline-browser-mapping/-/baseline-browser-mapping-2.11.44.tgz",
++      "integrity": "sha512-PLpJYAY52EQ4M5wQLvf3P4xUN5YkMKgvSj4blxNwUphH7AqgHzXSscLg1xGVHJp0Q7bWAONvTQ8NjUo3R5ERIw==",
++      "dev": true,
++      "license": "Apache-2.0",
++      "bin": {
++        "baseline-browser-mapping": "dist/cli.cjs"
++      },
++      "engines": {
++        "node": ">=6.0.0"
++      }
++    },
++    "node_modules/browserslist": {
++      "version": "4.29.6",
++      "resolved": "https://registry.npmjs.org/browserslist/-/browserslist-4.29.6.tgz",
++      "integrity": "sha512-CmVVIQ3RVc5HxYEc9X84GvxK/C8C1wH8TlKAiO7uTxF8PDwt7r8t9Qk3J9NkMOVzX5O/HbLv3yzxZg9HPrnI9w==",
++      "dev": true,
++      "funding": [
++        {
++          "type": "opencollective",
++          "url": "https://opencollective.com/browserslist"
++        },
++        {
++          "type": "tidelift",
++          "url": "https://tidelift.com/funding/github/npm/browserslist"
++        },
++        {
++          "type": "github",
++          "url": "https://github.com/sponsors/ai"
++        }
++      ],
++      "license": "MIT",
++      "dependencies": {
++        "baseline-browser-mapping": "^2.11.37",
++        "caniuse-lite": "^1.0.30001826",
++        "electron-to-chromium": "^1.5.486",
++        "node-releases": "^2.0.64",
++        "update-browserslist-db": "^1.4.0"
++      },
++      "bin": {
++        "browserslist": "cli.js"
++      },
++      "engines": {
++        "node": "^6 || ^7 || ^8 || ^9 || ^10 || ^11 || ^12 || >=13.7"
++      }
++    },
++    "node_modules/camelcase": {
++      "version": "5.3.1",
++      "resolved": "https://registry.npmjs.org/camelcase/-/camelcase-5.3.1.tgz",
++      "integrity": "sha512-L28STB170nwWS63UjtlEOE3dldQApaJXZkOI1uMFfzf3rRuPegHaHesyee+YxQ+W6SvRDQV6UrdOdRiR153wJg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=6"
++      }
++    },
++    "node_modules/caniuse-lite": {
++      "version": "1.0.30001832",
++      "resolved": "https://registry.npmjs.org/caniuse-lite/-/caniuse-lite-1.0.30001832.tgz",
++      "integrity": "sha512-0KbDOsXFf/+Ix/qEevRwpAiXFlsOzDcLU0dJsM9uc8G4q+6lzuJ60mz0qZoRPmdXD4lrd6Vl5iC1fn1zw8Qgvw==",
++      "dev": true,
++      "funding": [
++        {
++          "type": "opencollective",
++          "url": "https://opencollective.com/browserslist"
++        },
++        {
++          "type": "tidelift",
++          "url": "https://tidelift.com/funding/github/npm/caniuse-lite"
++        },
++        {
++          "type": "github",
++          "url": "https://github.com/sponsors/ai"
++        }
++      ],
++      "license": "CC-BY-4.0"
++    },
++    "node_modules/cliui": {
++      "version": "6.0.0",
++      "resolved": "https://registry.npmjs.org/cliui/-/cliui-6.0.0.tgz",
++      "integrity": "sha512-t6wbgtoCXvAzst7QgXxJYqPt0usEfbgQdftEPbLL/cvv6HPE5VgvqCuAIDR0NgU52ds6rFwqrgakNLrHEjCbrQ==",
++      "license": "ISC",
++      "dependencies": {
++        "string-width": "^4.2.0",
++        "strip-ansi": "^6.0.0",
++        "wrap-ansi": "^6.2.0"
++      }
++    },
++    "node_modules/clsx": {
++      "version": "2.1.1",
++      "resolved": "https://registry.npmjs.org/clsx/-/clsx-2.1.1.tgz",
++      "integrity": "sha512-eYm0QWBtUrBWZWG0d386OGAw16Z995PiOVo2B7bjWSbHedGl5e0ZWaq65kOGgUSNesEIDkB9ISbTg/JK9dhCZA==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=6"
++      }
++    },
++    "node_modules/color-convert": {
++      "version": "2.0.1",
++      "resolved": "https://registry.npmjs.org/color-convert/-/color-convert-2.0.1.tgz",
++      "integrity": "sha512-RRECPsj7iu/xb5oKYcsFHSppFNnsj/52OVTRKb4zP5onXwVF3zVmmToNcOfGC+CRDpfK/U584fMg38ZHCaElKQ==",
++      "license": "MIT",
++      "dependencies": {
++        "color-name": "~1.1.4"
++      },
++      "engines": {
++        "node": ">=7.0.0"
++      }
++    },
++    "node_modules/color-name": {
++      "version": "1.1.4",
++      "resolved": "https://registry.npmjs.org/color-name/-/color-name-1.1.4.tgz",
++      "integrity": "sha512-dOy+3AuW3a2wNbZHIuMZpTcgjGuLU/uBL/ubcZF9OXbDo8ff4O8yVp5Bf0efS8uEoYo5q4Fx7dY9OgQGXgAsQA==",
++      "license": "MIT"
++    },
++    "node_modules/convert-source-map": {
++      "version": "2.0.0",
++      "resolved": "https://registry.npmjs.org/convert-source-map/-/convert-source-map-2.0.0.tgz",
++      "integrity": "sha512-Kvp459HrV2FEJ1CAsi1Ku+MY3kasH19TFykTz2xWmMeq6bk2NU3XXvfJ+Q61m0xktWwt+1HSYf3JZsTms3aRJg==",
++      "dev": true,
++      "license": "MIT"
++    },
++    "node_modules/csstype": {
++      "version": "3.2.4",
++      "resolved": "https://registry.npmjs.org/csstype/-/csstype-3.2.4.tgz",
++      "integrity": "sha512-PoKaoPzQapnEoqUSnHx1u6W6ku8CVEgKsnpmmzU3m1nwkidpPBQ8V/Zq2+bWNrsOKoKLwTGdbx6xF7BXP1zLVQ==",
++      "license": "MIT"
++    },
++    "node_modules/d3-array": {
++      "version": "3.2.5",
++      "resolved": "https://registry.npmjs.org/d3-array/-/d3-array-3.2.5.tgz",
++      "integrity": "sha512-Th8qGXoBalmWsstpkuhmBuTsBQIFqYOJtjlBvNVvBfJ8E3uYusBUwUR8HU20U0qKKQkgCvKyR1YjiozWadk5QA==",
++      "license": "ISC",
++      "dependencies": {
++        "internmap": "1 - 2"
++      },
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/d3-color": {
++      "version": "3.1.1",
++      "resolved": "https://registry.npmjs.org/d3-color/-/d3-color-3.1.1.tgz",
++      "integrity": "sha512-lfab8x0Bj0UO7SNsY8dZSbNIA6ipbkE3X0NG9nqjCu6CfCHZseuDnOSJY7hidKrjpP++i1M2qT+FlAdPKYRilA==",
++      "license": "ISC",
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/d3-ease": {
++      "version": "3.0.2",
++      "resolved": "https://registry.npmjs.org/d3-ease/-/d3-ease-3.0.2.tgz",
++      "integrity": "sha512-B5znKqRmKROAN4oHWQ50W/qisVjA9GXh2WMsVKdFVp4DxWmcrOsweqgUOUVsv5th96kwaZlokU6SlV4J3gak1w==",
++      "license": "BSD-3-Clause",
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/d3-format": {
++      "version": "3.1.3",
++      "resolved": "https://registry.npmjs.org/d3-format/-/d3-format-3.1.3.tgz",
++      "integrity": "sha512-+F+/49swqmGuQJmSKnVMIDH/QkEFV5li9QRj0xm/KhyAUBv099O5PrvpQFxBp24PYph17Mnvt9mjKQV0ii0nMA==",
++      "license": "ISC",
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/d3-interpolate": {
++      "version": "3.0.2",
++      "resolved": "https://registry.npmjs.org/d3-interpolate/-/d3-interpolate-3.0.2.tgz",
++      "integrity": "sha512-IRzGU62DtxhvsnSTWMQIdnoZ6gA+BCWwBon1EJI6SjoN595799b6z/QRBzXfFhE8iupUPp3042yBNo0STPqnzQ==",
++      "license": "ISC",
++      "dependencies": {
++        "d3-color": "1 - 3"
++      },
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/d3-path": {
++      "version": "3.1.1",
++      "resolved": "https://registry.npmjs.org/d3-path/-/d3-path-3.1.1.tgz",
++      "integrity": "sha512-jsbgV8zIT38ReB9O7X7gcLndTQRONSqNNd+oGIaTBdUug4r5jFmp0N6RY9R5GWbdUDucn0qoTGyfjapT4tDhcg==",
++      "license": "ISC",
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/d3-scale": {
++      "version": "4.0.3",
++      "resolved": "https://registry.npmjs.org/d3-scale/-/d3-scale-4.0.3.tgz",
++      "integrity": "sha512-66cWobCNzcMvlfoaDHCxuIv9TBUWG1BLOWdv9kHHFuCr1JdqAWPvTmsaEYDD5NRMyWZ5+7u0GqiCDfMXMqh3hg==",
++      "license": "ISC",
++      "dependencies": {
++        "d3-array": "2.10.0 - 3",
++        "d3-format": "1 - 3",
++        "d3-interpolate": "1.2.0 - 3",
++        "d3-time": "2.1.1 - 3",
++        "d3-time-format": "2 - 4"
++      },
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/d3-shape": {
++      "version": "3.2.1",
++      "resolved": "https://registry.npmjs.org/d3-shape/-/d3-shape-3.2.1.tgz",
++      "integrity": "sha512-dm2o+lbKdzg9tY7GEag/dB9hcbodLfwkE/DkvqbELJXaMz0yKzWWhZqhbI7CKubukA7HnRyz0avdtvi7EPxPvw==",
++      "license": "ISC",
++      "dependencies": {
++        "d3-path": "^3.1.1"
++      },
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/d3-time": {
++      "version": "3.1.1",
++      "resolved": "https://registry.npmjs.org/d3-time/-/d3-time-3.1.1.tgz",
++      "integrity": "sha512-Ze7rjrhMzdeulh0/hjcfFj7XLAHOfowtEMfsoG6DU866HPynQNW7Wfen6hzXcqKTv8XzxvF6Hzr5XD6bMHr2ug==",
++      "license": "ISC",
++      "dependencies": {
++        "d3-array": "2 - 3"
++      },
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/d3-time-format": {
++      "version": "4.1.1",
++      "resolved": "https://registry.npmjs.org/d3-time-format/-/d3-time-format-4.1.1.tgz",
++      "integrity": "sha512-22XaqjyCjpqgda20erhsOjGmC3vvYwTNYniKAd45W5UWLDF43moeOuV9qYpRqobIlsnK0UhnKZjUUJm3VgORUA==",
++      "license": "ISC",
++      "dependencies": {
++        "d3-time": "1 - 3"
++      },
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/d3-timer": {
++      "version": "3.0.2",
++      "resolved": "https://registry.npmjs.org/d3-timer/-/d3-timer-3.0.2.tgz",
++      "integrity": "sha512-1Il1aliroVSErrv5aulRBxAY+7+DnaoLIWGd1C6SsBTWDeobWiP/V69vwb8vT6abR1kKwaNe1196pmaQ1fK90A==",
++      "license": "ISC",
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/debug": {
++      "version": "4.4.3",
++      "resolved": "https://registry.npmjs.org/debug/-/debug-4.4.3.tgz",
++      "integrity": "sha512-RGwwWnwQvkVfavKVt22FGLw+xYSdzARwm0ru6DhTVA3umU5hZc28V3kO4stgYryrTlLpuvgI9GiijltAjNbcqA==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "ms": "^2.1.3"
++      },
++      "engines": {
++        "node": ">=6.0"
++      },
++      "peerDependenciesMeta": {
++        "supports-color": {
++          "optional": true
++        }
++      }
++    },
++    "node_modules/decamelize": {
++      "version": "1.2.0",
++      "resolved": "https://registry.npmjs.org/decamelize/-/decamelize-1.2.0.tgz",
++      "integrity": "sha512-z2S+W9X73hAUUki+N+9Za2lBlun89zigOyGrsax+KUQ6wKW4ZoWpEYBkGhQjwAjjDCkWxhY0VKEhk8wzY7F5cA==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=0.10.0"
++      }
++    },
++    "node_modules/decimal.js-light": {
++      "version": "2.5.1",
++      "resolved": "https://registry.npmjs.org/decimal.js-light/-/decimal.js-light-2.5.1.tgz",
++      "integrity": "sha512-qIMFpTMZmny+MMIitAB6D7iVPEorVw6YQRWkvarTkT4tBeSLLiHzcwj6q0MmYSFCiVpiqPJTJEYIrpcPzVEIvg==",
++      "license": "MIT"
++    },
++    "node_modules/dijkstrajs": {
++      "version": "1.0.3",
++      "resolved": "https://registry.npmjs.org/dijkstrajs/-/dijkstrajs-1.0.3.tgz",
++      "integrity": "sha512-qiSlmBq9+BCdCA/L46dw8Uy93mloxsPSbwnm5yrKn2vMPiy8KyAskTF6zuV/j5BMsmOGZDPs7KjU+mjb670kfA==",
++      "license": "MIT"
++    },
++    "node_modules/dom-helpers": {
++      "version": "5.2.1",
++      "resolved": "https://registry.npmjs.org/dom-helpers/-/dom-helpers-5.2.1.tgz",
++      "integrity": "sha512-nRCa7CK3VTrM2NmGkIy4cbK7IZlgBE/PYMn55rrXefr5xXDP0LdtfPnblFDoVdcAfslJ7or6iqAUnx0CCGIWQA==",
++      "license": "MIT",
++      "dependencies": {
++        "@babel/runtime": "^7.8.7",
++        "csstype": "^3.0.2"
++      }
++    },
++    "node_modules/electron-to-chromium": {
++      "version": "1.5.506",
++      "resolved": "https://registry.npmjs.org/electron-to-chromium/-/electron-to-chromium-1.5.506.tgz",
++      "integrity": "sha512-JhFskueBono6E/zOUXtRaCigBZ/jMcHXk5xhm3yIoQxTTSjmtff89uj8JbI7xUxRYuTJ5FhArUlfqF1MkD+wjw==",
++      "dev": true,
++      "license": "ISC"
++    },
++    "node_modules/emoji-regex": {
++      "version": "8.0.0",
++      "resolved": "https://registry.npmjs.org/emoji-regex/-/emoji-regex-8.0.0.tgz",
++      "integrity": "sha512-MSjYzcWNOA0ewAHpz0MxpYFvwg6yjy1NG3xteoqz644VCo/RPgnr1/GGt+ic3iJTzQ8Eu3TdM14SawnVUmGE6A==",
++      "license": "MIT"
++    },
++    "node_modules/esbuild": {
++      "version": "0.21.5",
++      "resolved": "https://registry.npmjs.org/esbuild/-/esbuild-0.21.5.tgz",
++      "integrity": "sha512-mg3OPMV4hXywwpoDxu3Qda5xCKQi+vCTZq8S9J/EpkhB2HzKXq4SNFZE3+NK93JYxc8VMSep+lOUSC/RVKaBqw==",
++      "dev": true,
++      "hasInstallScript": true,
++      "license": "MIT",
++      "bin": {
++        "esbuild": "bin/esbuild"
++      },
++      "engines": {
++        "node": ">=12"
++      },
++      "optionalDependencies": {
++        "@esbuild/aix-ppc64": "0.21.5",
++        "@esbuild/android-arm": "0.21.5",
++        "@esbuild/android-arm64": "0.21.5",
++        "@esbuild/android-x64": "0.21.5",
++        "@esbuild/darwin-arm64": "0.21.5",
++        "@esbuild/darwin-x64": "0.21.5",
++        "@esbuild/freebsd-arm64": "0.21.5",
++        "@esbuild/freebsd-x64": "0.21.5",
++        "@esbuild/linux-arm": "0.21.5",
++        "@esbuild/linux-arm64": "0.21.5",
++        "@esbuild/linux-ia32": "0.21.5",
++        "@esbuild/linux-loong64": "0.21.5",
++        "@esbuild/linux-mips64el": "0.21.5",
++        "@esbuild/linux-ppc64": "0.21.5",
++        "@esbuild/linux-riscv64": "0.21.5",
++        "@esbuild/linux-s390x": "0.21.5",
++        "@esbuild/linux-x64": "0.21.5",
++        "@esbuild/netbsd-x64": "0.21.5",
++        "@esbuild/openbsd-x64": "0.21.5",
++        "@esbuild/sunos-x64": "0.21.5",
++        "@esbuild/win32-arm64": "0.21.5",
++        "@esbuild/win32-ia32": "0.21.5",
++        "@esbuild/win32-x64": "0.21.5"
++      }
++    },
++    "node_modules/escalade": {
++      "version": "3.2.0",
++      "resolved": "https://registry.npmjs.org/escalade/-/escalade-3.2.0.tgz",
++      "integrity": "sha512-WUj2qlxaQtO4g6Pq5c29GTcWGDyd8itL8zTlipgECz3JesAiiOKotd8JU6otB3PACgG6xkJUyVhboMS+bje/jA==",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=6"
++      }
++    },
++    "node_modules/eventemitter3": {
++      "version": "4.0.7",
++      "resolved": "https://registry.npmjs.org/eventemitter3/-/eventemitter3-4.0.7.tgz",
++      "integrity": "sha512-8guHBZCwKnFhYdHr2ysuRWErTwhoN2X8XELRlrRwpmfeY2jjuUN4taQMsULKUVo1K4DvZl+0pgfyoysHxvmvEw==",
++      "license": "MIT"
++    },
++    "node_modules/fast-equals": {
++      "version": "5.4.8",
++      "resolved": "https://registry.npmjs.org/fast-equals/-/fast-equals-5.4.8.tgz",
++      "integrity": "sha512-aQ2OHUgvlAydFy2mKLcUMWZNcFo4zUTBv2s+76hzCGfcYH0s+ZKEDUWTe21eEYBLlxbJBm8QOP77LV0YqZdNsg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=6.0.0"
++      }
++    },
++    "node_modules/find-up": {
++      "version": "4.1.0",
++      "resolved": "https://registry.npmjs.org/find-up/-/find-up-4.1.0.tgz",
++      "integrity": "sha512-PpOwAdQ/YlXQ2vj8a3h8IipDuYRi3wceVQQGYWxNINccq40Anw7BlsEXCMbt1Zt+OLA6Fq9suIpIWD0OsnISlw==",
++      "license": "MIT",
++      "dependencies": {
++        "locate-path": "^5.0.0",
++        "path-exists": "^4.0.0"
++      },
++      "engines": {
++        "node": ">=8"
++      }
++    },
++    "node_modules/fsevents": {
++      "version": "2.3.3",
++      "resolved": "https://registry.npmjs.org/fsevents/-/fsevents-2.3.3.tgz",
++      "integrity": "sha512-5xoDfX+fL7faATnagmWPpbFtwh/R77WmMMqqHGS65C3vvB0YHrgF+B1YmZ3441tMj5n63k0212XNoJwzlhffQw==",
++      "dev": true,
++      "hasInstallScript": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "darwin"
++      ],
++      "engines": {
++        "node": "^8.16.0 || ^10.6.0 || >=11.0.0"
++      }
++    },
++    "node_modules/gensync": {
++      "version": "1.0.0-beta.2",
++      "resolved": "https://registry.npmjs.org/gensync/-/gensync-1.0.0-beta.2.tgz",
++      "integrity": "sha512-3hN7NaskYvMDLQY55gnW3NQ+mesEAepTqlg+VEbj7zzqEMBVNhzcGYYeqFo/TlYz6eQiFcp1HcsCZO+nGgS8zg==",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=6.9.0"
++      }
++    },
++    "node_modules/get-caller-file": {
++      "version": "2.0.5",
++      "resolved": "https://registry.npmjs.org/get-caller-file/-/get-caller-file-2.0.5.tgz",
++      "integrity": "sha512-DyFP3BM/3YHTQOCUL/w0OZHR0lpKeGrxotcHWcqNEdnltqFwXVfhEBQ94eIo34AfQpo0rGki4cyIiftY06h2Fg==",
++      "license": "ISC",
++      "engines": {
++        "node": "6.* || 8.* || >= 10.*"
++      }
++    },
++    "node_modules/internmap": {
++      "version": "2.0.3",
++      "resolved": "https://registry.npmjs.org/internmap/-/internmap-2.0.3.tgz",
++      "integrity": "sha512-5Hh7Y1wQbvY5ooGgPbDaL5iYLAPzMTUrjMulskHLH6wnv/A+1q5rgEaiuqEjB+oxGXIVZs1FF+R/KPN3ZSQYYg==",
++      "license": "ISC",
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/is-fullwidth-code-point": {
++      "version": "3.0.0",
++      "resolved": "https://registry.npmjs.org/is-fullwidth-code-point/-/is-fullwidth-code-point-3.0.0.tgz",
++      "integrity": "sha512-zymm5+u+sCsSWyD9qNaejV3DFvhCKclKdizYaJUuHA83RLjb7nSuGnddCHGv0hk+KY7BMAlsWeK4Ueg6EV6XQg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=8"
++      }
++    },
++    "node_modules/js-tokens": {
++      "version": "4.0.0",
++      "resolved": "https://registry.npmjs.org/js-tokens/-/js-tokens-4.0.0.tgz",
++      "integrity": "sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==",
++      "license": "MIT"
++    },
++    "node_modules/jsesc": {
++      "version": "3.1.0",
++      "resolved": "https://registry.npmjs.org/jsesc/-/jsesc-3.1.0.tgz",
++      "integrity": "sha512-/sM3dO2FOzXjKQhJuo0Q173wf2KOo8t4I8vHy6lF9poUp7bKT0/NHE8fPX23PwfhnykfqnC2xRxOnVw5XuGIaA==",
++      "dev": true,
++      "license": "MIT",
++      "bin": {
++        "jsesc": "bin/jsesc"
++      },
++      "engines": {
++        "node": ">=6"
++      }
++    },
++    "node_modules/json5": {
++      "version": "2.2.3",
++      "resolved": "https://registry.npmjs.org/json5/-/json5-2.2.3.tgz",
++      "integrity": "sha512-XmOWe7eyHYH14cLdVPoyg+GOH3rYX++KpzrylJwSW98t3Nk+U8XOl8FWKOgwtzdb8lXGf6zYwDUzeHMWfxasyg==",
++      "dev": true,
++      "license": "MIT",
++      "bin": {
++        "json5": "lib/cli.js"
++      },
++      "engines": {
++        "node": ">=6"
++      }
++    },
++    "node_modules/locate-path": {
++      "version": "5.0.0",
++      "resolved": "https://registry.npmjs.org/locate-path/-/locate-path-5.0.0.tgz",
++      "integrity": "sha512-t7hw9pI+WvuwNJXwk5zVHpyhIqzg2qTlklJOf0mVxGSbe3Fp2VieZcduNYjaLDoy6p9uGpQEGWG87WpMKlNq8g==",
++      "license": "MIT",
++      "dependencies": {
++        "p-locate": "^4.1.0"
++      },
++      "engines": {
++        "node": ">=8"
++      }
++    },
++    "node_modules/lodash": {
++      "version": "4.18.1",
++      "resolved": "https://registry.npmjs.org/lodash/-/lodash-4.18.1.tgz",
++      "integrity": "sha512-dMInicTPVE8d1e5otfwmmjlxkZoUpiVLwyeTdUsi/Caj/gfzzblBcCE5sRHV/AsjuCmxWrte2TNGSYuCeCq+0Q==",
++      "license": "MIT"
++    },
++    "node_modules/loose-envify": {
++      "version": "1.4.0",
++      "resolved": "https://registry.npmjs.org/loose-envify/-/loose-envify-1.4.0.tgz",
++      "integrity": "sha512-lyuxPGr/Wfhrlem2CL/UcnUc1zcqKAImBDzukY7Y5F/yQiNdko6+fRLevlw1HgMySw7f611UIY408EtxRSoK3Q==",
++      "license": "MIT",
++      "dependencies": {
++        "js-tokens": "^3.0.0 || ^4.0.0"
++      },
++      "bin": {
++        "loose-envify": "cli.js"
++      }
++    },
++    "node_modules/lru-cache": {
++      "version": "5.1.1",
++      "resolved": "https://registry.npmjs.org/lru-cache/-/lru-cache-5.1.1.tgz",
++      "integrity": "sha512-KpNARQA3Iwv+jTA0utUVVbrh+Jlrr1Fv0e56GGzAFOXN7dk/FviaDW8LHmK52DlcH4WP2n6gI8vN1aesBFgo9w==",
++      "dev": true,
++      "license": "ISC",
++      "dependencies": {
++        "yallist": "^3.0.2"
++      }
++    },
++    "node_modules/lucide-react": {
++      "version": "0.383.0",
++      "resolved": "https://registry.npmjs.org/lucide-react/-/lucide-react-0.383.0.tgz",
++      "integrity": "sha512-13xlG0CQCJtzjSQYwwJ3WRqMHtRj3EXmLlorrARt7y+IHnxUCp3XyFNL1DfaGySWxHObDvnu1u1dV+0VMKHUSg==",
++      "license": "ISC",
++      "peerDependencies": {
++        "react": "^16.5.1 || ^17.0.0 || ^18.0.0"
++      }
++    },
++    "node_modules/ms": {
++      "version": "2.1.3",
++      "resolved": "https://registry.npmjs.org/ms/-/ms-2.1.3.tgz",
++      "integrity": "sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==",
++      "dev": true,
++      "license": "MIT"
++    },
++    "node_modules/nanoid": {
++      "version": "3.3.20",
++      "resolved": "https://registry.npmjs.org/nanoid/-/nanoid-3.3.20.tgz",
++      "integrity": "sha512-uKdg2G3GNCKQn9byYOpxbGqrT2fGO5KRt5J/8b3pok8rT6qxGWF6hxMyJiEYtAf+FVyYuD9hRaDqX5uPFYJ4ZQ==",
++      "dev": true,
++      "funding": [
++        {
++          "type": "github",
++          "url": "https://github.com/sponsors/ai"
++        }
++      ],
++      "license": "MIT",
++      "bin": {
++        "nanoid": "bin/nanoid.cjs"
++      },
++      "engines": {
++        "node": "^10 || ^12 || ^13.7 || ^14 || >=15.0.1"
++      }
++    },
++    "node_modules/node-releases": {
++      "version": "2.0.69",
++      "resolved": "https://registry.npmjs.org/node-releases/-/node-releases-2.0.69.tgz",
++      "integrity": "sha512-d5F42lBs2joQkGNrIMVwWvM9wfSqvU/a3Lg+1GJMbNhflgOE6riYjwjkfCyNzNpvblWPeLIUn5Z78Rx6mAGXBg==",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=18"
++      }
++    },
++    "node_modules/nodemailer": {
++      "version": "6.10.1",
++      "resolved": "https://registry.npmjs.org/nodemailer/-/nodemailer-6.10.1.tgz",
++      "integrity": "sha512-Z+iLaBGVaSjbIzQ4pX6XV41HrooLsQ10ZWPUehGmuantvzWoDVBnmsdUcOIDM1t+yPor5pDhVlDESgOMEGxhHA==",
++      "license": "MIT-0",
++      "engines": {
++        "node": ">=6.0.0"
++      }
++    },
++    "node_modules/object-assign": {
++      "version": "4.1.1",
++      "resolved": "https://registry.npmjs.org/object-assign/-/object-assign-4.1.1.tgz",
++      "integrity": "sha512-rJgTQnkUnH1sFw8yT6VSU3zD3sWmu6sZhIseY8VX+GRu3P6F7Fu+JNDoXfklElbLJSnc3FUQHVe4cU5hj+BcUg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=0.10.0"
++      }
++    },
++    "node_modules/p-limit": {
++      "version": "2.3.0",
++      "resolved": "https://registry.npmjs.org/p-limit/-/p-limit-2.3.0.tgz",
++      "integrity": "sha512-//88mFWSJx8lxCzwdAABTJL2MyWB12+eIY7MDL2SqLmAkeKU9qxRvWuSyTjm3FUmpBEMuFfckAIqEaVGUDxb6w==",
++      "license": "MIT",
++      "dependencies": {
++        "p-try": "^2.0.0"
++      },
++      "engines": {
++        "node": ">=6"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/sindresorhus"
++      }
++    },
++    "node_modules/p-locate": {
++      "version": "4.1.0",
++      "resolved": "https://registry.npmjs.org/p-locate/-/p-locate-4.1.0.tgz",
++      "integrity": "sha512-R79ZZ/0wAxKGu3oYMlz8jy/kbhsNrS7SKZ7PxEHBgJ5+F2mtFW2fK2cOtBh1cHYkQsbzFV7I+EoRKe6Yt0oK7A==",
++      "license": "MIT",
++      "dependencies": {
++        "p-limit": "^2.2.0"
++      },
++      "engines": {
++        "node": ">=8"
++      }
++    },
++    "node_modules/p-try": {
++      "version": "2.2.0",
++      "resolved": "https://registry.npmjs.org/p-try/-/p-try-2.2.0.tgz",
++      "integrity": "sha512-R4nPAVTAU0B9D35/Gk3uJf/7XYbQcyohSKdvAxIRSNghFl4e71hVoGnBNQz9cWaXxO2I10KTC+3jMdvvoKw6dQ==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=6"
++      }
++    },
++    "node_modules/path-exists": {
++      "version": "4.0.0",
++      "resolved": "https://registry.npmjs.org/path-exists/-/path-exists-4.0.0.tgz",
++      "integrity": "sha512-ak9Qy5Q7jYb2Wwcey5Fpvg2KoAc/ZIhLSLOSBmRmygPsGwkVVt0fZa0qrtMz+m6tJTAHfZQ8FnmB4MG4LWy7/w==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=8"
++      }
++    },
++    "node_modules/picocolors": {
++      "version": "1.1.1",
++      "resolved": "https://registry.npmjs.org/picocolors/-/picocolors-1.1.1.tgz",
++      "integrity": "sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA==",
++      "dev": true,
++      "license": "ISC"
++    },
++    "node_modules/pngjs": {
++      "version": "5.0.0",
++      "resolved": "https://registry.npmjs.org/pngjs/-/pngjs-5.0.0.tgz",
++      "integrity": "sha512-40QW5YalBNfQo5yRYmiw7Yz6TKKVr3h6970B2YE+3fQpsWcrbj1PzJgxeJ19DRQjhMbKPIuMY8rFaXc8moolVw==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=10.13.0"
++      }
++    },
++    "node_modules/postcss": {
++      "version": "8.5.35",
++      "resolved": "https://registry.npmjs.org/postcss/-/postcss-8.5.35.tgz",
++      "integrity": "sha512-BcO2AITrmcLMT9E6ePMePF2b8zIO3bDQrwcojnCZFncJ0V5cdITS09TOST7mj1wm/lCCMPmwkYUX3kY5zdLifA==",
++      "dev": true,
++      "funding": [
++        {
++          "type": "opencollective",
++          "url": "https://opencollective.com/postcss/"
++        },
++        {
++          "type": "tidelift",
++          "url": "https://tidelift.com/funding/github/npm/postcss"
++        },
++        {
++          "type": "github",
++          "url": "https://github.com/sponsors/ai"
++        }
++      ],
++      "license": "MIT",
++      "dependencies": {
++        "nanoid": "^3.3.20",
++        "picocolors": "^1.1.1",
++        "source-map-js": "^1.3.0"
++      },
++      "engines": {
++        "node": "^10 || ^12 || >=14"
++      }
++    },
++    "node_modules/prop-types": {
++      "version": "15.8.1",
++      "resolved": "https://registry.npmjs.org/prop-types/-/prop-types-15.8.1.tgz",
++      "integrity": "sha512-oj87CgZICdulUohogVAR7AjlC0327U4el4L6eAvOqCeudMDVU0NThNaV+b9Df4dXgSP1gXMTnPdhfe/2qDH5cg==",
++      "license": "MIT",
++      "dependencies": {
++        "loose-envify": "^1.4.0",
++        "object-assign": "^4.1.1",
++        "react-is": "^16.13.1"
++      }
++    },
++    "node_modules/prop-types/node_modules/react-is": {
++      "version": "16.13.1",
++      "resolved": "https://registry.npmjs.org/react-is/-/react-is-16.13.1.tgz",
++      "integrity": "sha512-24e6ynE2H+OKt4kqsOvNd8kBpV65zoxbA4BVsEOB3ARVWQki/DHzaUoC5KuON/BiccDaCCTZBuOcfZs70kR8bQ==",
++      "license": "MIT"
++    },
++    "node_modules/qrcode": {
++      "version": "1.5.4",
++      "resolved": "https://registry.npmjs.org/qrcode/-/qrcode-1.5.4.tgz",
++      "integrity": "sha512-1ca71Zgiu6ORjHqFBDpnSMTR2ReToX4l1Au1VFLyVeBTFavzQnv5JxMFr3ukHVKpSrSA2MCk0lNJSykjUfz7Zg==",
++      "license": "MIT",
++      "dependencies": {
++        "dijkstrajs": "^1.0.1",
++        "pngjs": "^5.0.0",
++        "yargs": "^15.3.1"
++      },
++      "bin": {
++        "qrcode": "bin/qrcode"
++      },
++      "engines": {
++        "node": ">=10.13.0"
++      }
++    },
++    "node_modules/react": {
++      "version": "18.3.1",
++      "resolved": "https://registry.npmjs.org/react/-/react-18.3.1.tgz",
++      "integrity": "sha512-wS+hAgJShR0KhEvPJArfuPVN1+Hz1t0Y6n5jLrGQbkb4urgPE/0Rve+1kMB1v/oWgHgm4WIcV+i7F2pTVj+2iQ==",
++      "license": "MIT",
++      "dependencies": {
++        "loose-envify": "^1.1.0"
++      },
++      "engines": {
++        "node": ">=0.10.0"
++      }
++    },
++    "node_modules/react-dom": {
++      "version": "18.3.1",
++      "resolved": "https://registry.npmjs.org/react-dom/-/react-dom-18.3.1.tgz",
++      "integrity": "sha512-5m4nQKp+rZRb09LNH59GM4BxTh9251/ylbKIbpe7TpGxfJ+9kv6BLkLBXIjjspbgbnIBNqlI23tRnTWT0snUIw==",
++      "license": "MIT",
++      "dependencies": {
++        "loose-envify": "^1.1.0",
++        "scheduler": "^0.23.2"
++      },
++      "peerDependencies": {
++        "react": "^18.3.1"
++      }
++    },
++    "node_modules/react-is": {
++      "version": "18.3.1",
++      "resolved": "https://registry.npmjs.org/react-is/-/react-is-18.3.1.tgz",
++      "integrity": "sha512-/LLMVyas0ljjAtoYiPqYiL8VWXzUUdThrmU5+n20DZv+a+ClRoevUzw5JxU+Ieh5/c87ytoTBV9G1FiKfNJdmg==",
++      "license": "MIT"
++    },
++    "node_modules/react-refresh": {
++      "version": "0.17.0",
++      "resolved": "https://registry.npmjs.org/react-refresh/-/react-refresh-0.17.0.tgz",
++      "integrity": "sha512-z6F7K9bV85EfseRCp2bzrpyQ0Gkw1uLoCel9XBVWPg/TjRj94SkJzUTGfOa4bs7iJvBWtQG0Wq7wnI0syw3EBQ==",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=0.10.0"
++      }
++    },
++    "node_modules/react-smooth": {
++      "version": "4.0.4",
++      "resolved": "https://registry.npmjs.org/react-smooth/-/react-smooth-4.0.4.tgz",
++      "integrity": "sha512-gnGKTpYwqL0Iii09gHobNolvX4Kiq4PKx6eWBCYYix+8cdw+cGo3do906l1NBPKkSWx1DghC1dlWG9L2uGd61Q==",
++      "license": "MIT",
++      "dependencies": {
++        "fast-equals": "^5.0.1",
++        "prop-types": "^15.8.1",
++        "react-transition-group": "^4.4.5"
++      },
++      "peerDependencies": {
++        "react": "^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0",
++        "react-dom": "^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0"
++      }
++    },
++    "node_modules/react-transition-group": {
++      "version": "4.4.5",
++      "resolved": "https://registry.npmjs.org/react-transition-group/-/react-transition-group-4.4.5.tgz",
++      "integrity": "sha512-pZcd1MCJoiKiBR2NRxeCRg13uCXbydPnmB4EOeRrY7480qNWO8IIgQG6zlDkm6uRMsURXPuKq0GWtiM59a5Q6g==",
++      "license": "BSD-3-Clause",
++      "dependencies": {
++        "@babel/runtime": "^7.5.5",
++        "dom-helpers": "^5.0.1",
++        "loose-envify": "^1.4.0",
++        "prop-types": "^15.6.2"
++      },
++      "peerDependencies": {
++        "react": ">=16.6.0",
++        "react-dom": ">=16.6.0"
++      }
++    },
++    "node_modules/recharts": {
++      "version": "2.15.4",
++      "resolved": "https://registry.npmjs.org/recharts/-/recharts-2.15.4.tgz",
++      "integrity": "sha512-UT/q6fwS3c1dHbXv2uFgYJ9BMFHu3fwnd7AYZaEQhXuYQ4hgsxLvsUXzGdKeZrW5xopzDCvuA2N41WJ88I7zIw==",
++      "deprecated": "1.x and 2.x branches are no longer active. Bump to Recharts v3 to receive latest features and bugfixes. See https://github.com/recharts/recharts/wiki/3.0-migration-guide",
++      "license": "MIT",
++      "dependencies": {
++        "clsx": "^2.0.0",
++        "eventemitter3": "^4.0.1",
++        "lodash": "^4.17.21",
++        "react-is": "^18.3.1",
++        "react-smooth": "^4.0.4",
++        "recharts-scale": "^0.4.4",
++        "tiny-invariant": "^1.3.1",
++        "victory-vendor": "^36.6.8"
++      },
++      "engines": {
++        "node": ">=14"
++      },
++      "peerDependencies": {
++        "react": "^16.0.0 || ^17.0.0 || ^18.0.0 || ^19.0.0",
++        "react-dom": "^16.0.0 || ^17.0.0 || ^18.0.0 || ^19.0.0"
++      }
++    },
++    "node_modules/recharts-scale": {
++      "version": "0.4.5",
++      "resolved": "https://registry.npmjs.org/recharts-scale/-/recharts-scale-0.4.5.tgz",
++      "integrity": "sha512-kivNFO+0OcUNu7jQquLXAxz1FIwZj8nrj+YkOKc5694NbjCvcT6aSZiIzNzd2Kul4o4rTto8QVR9lMNtxD4G1w==",
++      "license": "MIT",
++      "dependencies": {
++        "decimal.js-light": "^2.4.1"
++      }
++    },
++    "node_modules/require-directory": {
++      "version": "2.1.1",
++      "resolved": "https://registry.npmjs.org/require-directory/-/require-directory-2.1.1.tgz",
++      "integrity": "sha512-fGxEI7+wsG9xrvdjsrlmL22OMTTiHRwAMroiEeMgq8gzoLC/PQr7RsRDSTLUg/bZAZtF+TVIkHc6/4RIKrui+Q==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=0.10.0"
++      }
++    },
++    "node_modules/require-main-filename": {
++      "version": "2.0.0",
++      "resolved": "https://registry.npmjs.org/require-main-filename/-/require-main-filename-2.0.0.tgz",
++      "integrity": "sha512-NKN5kMDylKuldxYLSUfrbo5Tuzh4hd+2E8NPPX02mZtn1VuREQToYe/ZdlJy+J3uCpfaiGF05e7B8W0iXbQHmg==",
++      "license": "ISC"
++    },
++    "node_modules/rollup": {
++      "version": "4.70.2",
++      "resolved": "https://registry.npmjs.org/rollup/-/rollup-4.70.2.tgz",
++      "integrity": "sha512-6+idIKZmqEkR8ELcsr4nQJ9oGkfEaBGPaEsw3GsFup8xJU70JVPaC0g8gFjyOmF202cpa0EtcuYN8azhxNizVA==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@types/estree": "^1.0.11"
++      },
++      "bin": {
++        "rollup": "dist/bin/rollup"
++      },
++      "engines": {
++        "node": ">=18.0.0",
++        "npm": ">=8.0.0"
++      },
++      "optionalDependencies": {
++        "@rollup/rollup-android-arm-eabi": "4.70.2",
++        "@rollup/rollup-android-arm64": "4.70.2",
++        "@rollup/rollup-android-x64": "4.70.2",
++        "@rollup/rollup-darwin-arm64": "4.70.2",
++        "@rollup/rollup-darwin-x64": "4.70.2",
++        "@rollup/rollup-freebsd-arm64": "4.70.2",
++        "@rollup/rollup-freebsd-x64": "4.70.2",
++        "@rollup/rollup-linux-arm-gnueabihf": "4.70.2",
++        "@rollup/rollup-linux-arm-musleabihf": "4.70.2",
++        "@rollup/rollup-linux-arm64-gnu": "4.70.2",
++        "@rollup/rollup-linux-arm64-musl": "4.70.2",
++        "@rollup/rollup-linux-loong64-gnu": "4.70.2",
++        "@rollup/rollup-linux-loong64-musl": "4.70.2",
++        "@rollup/rollup-linux-ppc64-gnu": "4.70.2",
++        "@rollup/rollup-linux-ppc64-musl": "4.70.2",
++        "@rollup/rollup-linux-riscv64-gnu": "4.70.2",
++        "@rollup/rollup-linux-riscv64-musl": "4.70.2",
++        "@rollup/rollup-linux-s390x-gnu": "4.70.2",
++        "@rollup/rollup-linux-x64-gnu": "4.70.2",
++        "@rollup/rollup-linux-x64-musl": "4.70.2",
++        "@rollup/rollup-openbsd-x64": "4.70.2",
++        "@rollup/rollup-openharmony-arm64": "4.70.2",
++        "@rollup/rollup-win32-arm64-msvc": "4.70.2",
++        "@rollup/rollup-win32-ia32-msvc": "4.70.2",
++        "@rollup/rollup-win32-x64-gnu": "4.70.2",
++        "@rollup/rollup-win32-x64-msvc": "4.70.2",
++        "fsevents": "~2.3.2"
++      }
++    },
++    "node_modules/scheduler": {
++      "version": "0.23.2",
++      "resolved": "https://registry.npmjs.org/scheduler/-/scheduler-0.23.2.tgz",
++      "integrity": "sha512-UOShsPwz7NrMUqhR6t0hWjFduvOzbtv7toDH1/hIrfRNIDBnnBWd0CwJTGvTpngVlmwGCdP9/Zl/tVrDqcuYzQ==",
++      "license": "MIT",
++      "dependencies": {
++        "loose-envify": "^1.1.0"
++      }
++    },
++    "node_modules/semver": {
++      "version": "6.3.2",
++      "resolved": "https://registry.npmjs.org/semver/-/semver-6.3.2.tgz",
++      "integrity": "sha512-GYrCADwpu6yV5OAvchkQ27Z5wwMxWAEMg5NNWjyHh/5DboFFqbdbvYNIvZouQpxXyeMPoTOh0vdPYKlf0ZswdQ==",
++      "dev": true,
++      "license": "ISC",
++      "bin": {
++        "semver": "bin/semver.js"
++      }
++    },
++    "node_modules/set-blocking": {
++      "version": "2.0.0",
++      "resolved": "https://registry.npmjs.org/set-blocking/-/set-blocking-2.0.0.tgz",
++      "integrity": "sha512-KiKBS8AnWGEyLzofFfmvKwpdPzqiy16LvQfK3yv/fVH7Bj13/wl3JSR1J+rfgRE9q7xUJK4qvgS8raSOeLUehw==",
++      "license": "ISC"
++    },
++    "node_modules/source-map-js": {
++      "version": "1.3.0",
++      "resolved": "https://registry.npmjs.org/source-map-js/-/source-map-js-1.3.0.tgz",
++      "integrity": "sha512-pdUVfIWcK0kCgK831ibqkZDcL7I9zljjOu0TQFnA+fiQ6y1CYqYB7RkTOHHO45FGMg5P/Mvk/+4ToQ7gAYAL5Q==",
++      "dev": true,
++      "license": "BSD-3-Clause",
++      "engines": {
++        "node": ">=6.0.0"
++      }
++    },
++    "node_modules/string-width": {
++      "version": "4.2.3",
++      "resolved": "https://registry.npmjs.org/string-width/-/string-width-4.2.3.tgz",
++      "integrity": "sha512-wKyQRQpjJ0sIp62ErSZdGsjMJWsap5oRNihHhu6G7JVO/9jIB6UyevL+tXuOqrng8j/cxKTWyWUwvSTriiZz/g==",
++      "license": "MIT",
++      "dependencies": {
++        "emoji-regex": "^8.0.0",
++        "is-fullwidth-code-point": "^3.0.0",
++        "strip-ansi": "^6.0.1"
++      },
++      "engines": {
++        "node": ">=8"
++      }
++    },
++    "node_modules/strip-ansi": {
++      "version": "6.0.1",
++      "resolved": "https://registry.npmjs.org/strip-ansi/-/strip-ansi-6.0.1.tgz",
++      "integrity": "sha512-Y38VPSHcqkFrCpFnQ9vuSXmquuv5oXOKpGeT6aGrr3o3Gc9AlVa6JBfUSOCnbxGGZF+/0ooI7KrPuUSztUdU5A==",
++      "license": "MIT",
++      "dependencies": {
++        "ansi-regex": "^5.0.1"
++      },
++      "engines": {
++        "node": ">=8"
++      }
++    },
++    "node_modules/tiny-invariant": {
++      "version": "1.3.3",
++      "resolved": "https://registry.npmjs.org/tiny-invariant/-/tiny-invariant-1.3.3.tgz",
++      "integrity": "sha512-+FbBPE1o9QAYvviau/qC5SE3caw21q3xkvWKBtja5vgqOWIHHJ3ioaq1VPfn/Szqctz2bU/oYeKd9/z5BL+PVg==",
++      "license": "MIT"
++    },
++    "node_modules/update-browserslist-db": {
++      "version": "1.4.0",
++      "resolved": "https://registry.npmjs.org/update-browserslist-db/-/update-browserslist-db-1.4.0.tgz",
++      "integrity": "sha512-WPJuOnjI9FWDct4fB+ej4Mz8opLaw5CDcZ2t44tFZ0vIQVYWzBhWR3mkixuUj/A7+vY4V9+ApOZ2YYLwdgq46w==",
++      "dev": true,
++      "funding": [
++        {
++          "type": "opencollective",
++          "url": "https://opencollective.com/browserslist"
++        },
++        {
++          "type": "tidelift",
++          "url": "https://tidelift.com/funding/github/npm/browserslist"
++        },
++        {
++          "type": "github",
++          "url": "https://github.com/sponsors/ai"
++        }
++      ],
++      "license": "MIT",
++      "dependencies": {
++        "escalade": "^3.2.0",
++        "picocolors": "^1.1.1"
++      },
++      "bin": {
++        "update-browserslist-db": "cli.js"
++      },
++      "peerDependencies": {
++        "browserslist": ">= 4.21.0"
++      }
++    },
++    "node_modules/victory-vendor": {
++      "version": "36.9.2",
++      "resolved": "https://registry.npmjs.org/victory-vendor/-/victory-vendor-36.9.2.tgz",
++      "integrity": "sha512-PnpQQMuxlwYdocC8fIJqVXvkeViHYzotI+NJrCuav0ZYFoq912ZHBk3mCeuj+5/VpodOjPe1z0Fk2ihgzlXqjQ==",
++      "license": "MIT AND ISC",
++      "dependencies": {
++        "@types/d3-array": "^3.0.3",
++        "@types/d3-ease": "^3.0.0",
++        "@types/d3-interpolate": "^3.0.1",
++        "@types/d3-scale": "^4.0.2",
++        "@types/d3-shape": "^3.1.0",
++        "@types/d3-time": "^3.0.0",
++        "@types/d3-timer": "^3.0.0",
++        "d3-array": "^3.1.6",
++        "d3-ease": "^3.0.1",
++        "d3-interpolate": "^3.0.1",
++        "d3-scale": "^4.0.2",
++        "d3-shape": "^3.1.0",
++        "d3-time": "^3.0.0",
++        "d3-timer": "^3.0.1"
++      }
++    },
++    "node_modules/vite": {
++      "version": "5.4.21",
++      "resolved": "https://registry.npmjs.org/vite/-/vite-5.4.21.tgz",
++      "integrity": "sha512-o5a9xKjbtuhY6Bi5S3+HvbRERmouabWbyUcpXXUA1u+GNUKoROi9byOJ8M0nHbHYHkYICiMlqxkg1KkYmm25Sw==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "esbuild": "^0.21.3",
++        "postcss": "^8.4.43",
++        "rollup": "^4.20.0"
++      },
++      "bin": {
++        "vite": "bin/vite.js"
++      },
++      "engines": {
++        "node": "^18.0.0 || >=20.0.0"
++      },
++      "funding": {
++        "url": "https://github.com/vitejs/vite?sponsor=1"
++      },
++      "optionalDependencies": {
++        "fsevents": "~2.3.3"
++      },
++      "peerDependencies": {
++        "@types/node": "^18.0.0 || >=20.0.0",
++        "less": "*",
++        "lightningcss": "^1.21.0",
++        "sass": "*",
++        "sass-embedded": "*",
++        "stylus": "*",
++        "sugarss": "*",
++        "terser": "^5.4.0"
++      },
++      "peerDependenciesMeta": {
++        "@types/node": {
++          "optional": true
++        },
++        "less": {
++          "optional": true
++        },
++        "lightningcss": {
++          "optional": true
++        },
++        "sass": {
++          "optional": true
++        },
++        "sass-embedded": {
++          "optional": true
++        },
++        "stylus": {
++          "optional": true
++        },
++        "sugarss": {
++          "optional": true
++        },
++        "terser": {
++          "optional": true
++        }
++      }
++    },
++    "node_modules/which-module": {
++      "version": "2.0.1",
++      "resolved": "https://registry.npmjs.org/which-module/-/which-module-2.0.1.tgz",
++      "integrity": "sha512-iBdZ57RDvnOR9AGBhML2vFZf7h8vmBjhoaZqODJBFWHVtKkDmKuHai3cx5PgVMrX5YDNp27AofYbAwctSS+vhQ==",
++      "license": "ISC"
++    },
++    "node_modules/wrap-ansi": {
++      "version": "6.2.0",
++      "resolved": "https://registry.npmjs.org/wrap-ansi/-/wrap-ansi-6.2.0.tgz",
++      "integrity": "sha512-r6lPcBGxZXlIcymEu7InxDMhdW0KDxpLgoFLcguasxCaJ/SOIZwINatK9KY/tf+ZrlywOKU0UDj3ATXUBfxJXA==",
++      "license": "MIT",
++      "dependencies": {
++        "ansi-styles": "^4.0.0",
++        "string-width": "^4.1.0",
++        "strip-ansi": "^6.0.0"
++      },
++      "engines": {
++        "node": ">=8"
++      }
++    },
++    "node_modules/y18n": {
++      "version": "4.0.3",
++      "resolved": "https://registry.npmjs.org/y18n/-/y18n-4.0.3.tgz",
++      "integrity": "sha512-JKhqTOwSrqNA1NY5lSztJ1GrBiUodLMmIZuLiDaMRJ+itFd+ABVE8XBjOvIWL+rSqNDC74LCSFmlb/U4UZ4hJQ==",
++      "license": "ISC"
++    },
++    "node_modules/yallist": {
++      "version": "3.1.1",
++      "resolved": "https://registry.npmjs.org/yallist/-/yallist-3.1.1.tgz",
++      "integrity": "sha512-a4UGQaWPH59mOXUYnAG2ewncQS4i4F43Tv3JoAM+s2VDAmS9NsK8GpDMLrCHPksFT7h3K6TOoUNn2pb7RoXx4g==",
++      "dev": true,
++      "license": "ISC"
++    },
++    "node_modules/yargs": {
++      "version": "15.4.1",
++      "resolved": "https://registry.npmjs.org/yargs/-/yargs-15.4.1.tgz",
++      "integrity": "sha512-aePbxDmcYW++PaqBsJ+HYUFwCdv4LVvdnhBy78E57PIor8/OVvhMrADFFEDh8DHDFRv/O9i3lPhsENjO7QX0+A==",
++      "license": "MIT",
++      "dependencies": {
++        "cliui": "^6.0.0",
++        "decamelize": "^1.2.0",
++        "find-up": "^4.1.0",
++        "get-caller-file": "^2.0.1",
++        "require-directory": "^2.1.1",
++        "require-main-filename": "^2.0.0",
++        "set-blocking": "^2.0.0",
++        "string-width": "^4.2.0",
++        "which-module": "^2.0.0",
++        "y18n": "^4.0.0",
++        "yargs-parser": "^18.1.2"
++      },
++      "engines": {
++        "node": ">=8"
++      }
++    },
++    "node_modules/yargs-parser": {
++      "version": "18.1.3",
++      "resolved": "https://registry.npmjs.org/yargs-parser/-/yargs-parser-18.1.3.tgz",
++      "integrity": "sha512-o50j0JeToy/4K6OZcaQmW6lyXXKhq7csREXcDwk2omFPJEwUNOVtJKvmDr9EI1fAJZUyZcRF7kxGBWmRXudrCQ==",
++      "license": "ISC",
++      "dependencies": {
++        "camelcase": "^5.0.0",
++        "decamelize": "^1.2.0"
++      },
++      "engines": {
++        "node": ">=6"
++      }
++    }
++  }
++}
+diff --git a/payment.js b/payment.js
+deleted file mode 100644
+index 507d42b..0000000
+--- a/payment.js
++++ /dev/null
+@@ -1,32 +0,0 @@
+-// Česká QR platba (standard SPD) — čtou ji aplikace všech českých bank.
+-
+-// "19-2000145399/0800" nebo "2000145399/0800" -> IBAN, nebo null při neplatném formátu
+-export function czAccountToIban(account) {
+-  const m = String(account || "").replace(/\s/g, "").match(/^(?:(\d{1,6})-)?(\d{2,10})\/(\d{4})$/);
+-  if (!m) return null;
+-  const prefix = (m[1] || "").padStart(6, "0");
+-  const number = m[2].padStart(10, "0");
+-  const bank = m[3];
+-  const bban = bank + prefix + number;
+-  // kontrolní číslice IBAN: 98 - (bban + "CZ00" jako čísla) mod 97
+-  const numeric = bban + "123500"; // C=12, Z=35, 00
+-  let rem = 0;
+-  for (const ch of numeric) rem = (rem * 10 + Number(ch)) % 97;
+-  const check = String(98 - rem).padStart(2, "0");
+-  return `CZ${check}${bban}`;
+-}
+-
+-const clean = (s) =>
+-  String(s || "")
+-    .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+-    .toUpperCase().replace(/[^A-Z0-9 .,\-/]/g, "").slice(0, 60);
+-
+-// vrací řetězec pro QR kód, nebo null když chybí platné číslo účtu
+-export function buildSpd({ account, amount, vs, message }) {
+-  const iban = czAccountToIban(account);
+-  if (!iban || !(amount > 0)) return null;
+-  const parts = ["SPD*1.0", `ACC:${iban}`, `AM:${amount.toFixed(2)}`, "CC:CZK"];
+-  if (vs) parts.push(`X-VS:${String(vs).replace(/\D/g, "").slice(-10)}`);
+-  if (message) parts.push(`MSG:${clean(message)}`);
+-  return parts.join("*");
+-}
+diff --git a/redis.js b/redis.js
+deleted file mode 100644
+index 2908a72..0000000
+--- a/redis.js
++++ /dev/null
+@@ -1,29 +0,0 @@
+-// Minimální klient pro Upstash Redis přes REST (bez závislostí).
+-// Proměnné nastaví Vercel sám po propojení databáze (Storage -> Upstash for Redis).
+-const URL_ = () => process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
+-const TOKEN = () => process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
+-
+-export function dbConfigured() {
+-  return Boolean(URL_() && TOKEN());
+-}
+-
+-export async function redis(...cmd) {
+-  const r = await fetch(URL_(), {
+-    method: "POST",
+-    headers: { Authorization: `Bearer ${TOKEN()}`, "Content-Type": "application/json" },
+-    body: JSON.stringify(cmd.map(String)),
+-  });
+-  const data = await r.json();
+-  if (data.error) throw new Error(data.error);
+-  return data.result;
+-}
+-
+-// HGETALL vrací plochý seznam [pole, hodnota, ...] -> objekt
+-export async function hgetall(key) {
+-  const res = await redis("HGETALL", key);
+-  if (!res) return {};
+-  if (!Array.isArray(res)) return res;
+-  const out = {};
+-  for (let i = 0; i < res.length; i += 2) out[res[i]] = res[i + 1];
+-  return out;
+-}
+diff --git a/src/App.jsx b/src/App.jsx
+index cef066b..b363da0 100644
+--- a/src/App.jsx
++++ b/src/App.jsx
+@@ -683,8 +683,19 @@ function AdminCardControls({ card, onUpdate, onDelete }) {
+ }
+ 
+ function CatalogView({ cards, admin, loadError, onRetry, search, setSearch, sortBy, setSortBy, addToCart, onUpdate, onDelete }) {
+-  const [detailId, setDetailId] = useState(null);
+-  const detail = detailId ? cards.find((x) => x.id === detailId) : null;
++  // Detail karty má vlastní adresu /karta/<id>, aby se dal sdílet na sociálních sítích.
++  const idFromPath = () => (window.location.pathname.match(/^\/karta\/([A-Za-z0-9]+)/) || [])[1] || null;
++  const [detailId, setDetailIdState] = useState(idFromPath);
++  const setDetailId = (id) => {
++    setDetailIdState(id);
++    try { window.history.pushState(null, "", id ? `/karta/${id}` : "/"); } catch { /* ignore */ }
++  };
++  useEffect(() => {
++    const onPop = () => setDetailIdState(idFromPath());
++    window.addEventListener("popstate", onPop);
++    return () => window.removeEventListener("popstate", onPop);
++  }, []);
++  const detail = detailId && cards ? cards.find((x) => x.id === detailId) : null;
+   const selectStyle = {
+     background: "#1B1E2A", color: "#EDEAE0", border: "1px solid #2A2E3D",
+     borderRadius: 8, padding: "8px 10px", fontSize: 13, fontFamily: "'Inter', sans-serif",
+diff --git a/util.js b/util.js
+deleted file mode 100644
+index 0321fce..0000000
+--- a/util.js
++++ /dev/null
+@@ -1,16 +0,0 @@
+-export const CONDITIONS = ["Mint", "Near Mint", "Excellent", "Použitá"];
+-
+-// odstraní řídicí znaky a ořízne na max délku
+-export const str = (v, max) =>
+-  typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max) : "";
+-
+-export const int = (v, min, max) => {
+-  const n = Number(v);
+-  return Number.isInteger(n) && n >= min && n <= max ? n : null;
+-};
+-
+-export const CZK = (n) => Number(n).toLocaleString("cs-CZ") + " Kč";
+-
+-export function fail(res, code, error, message) {
+-  res.status(code).json({ ok: false, error, message: message || error });
+-}
+diff --git a/vercel.json b/vercel.json
+new file mode 100644
+index 0000000..aa1274e
+--- /dev/null
++++ b/vercel.json
+@@ -0,0 +1,3 @@
++{
++  "rewrites": [{ "source": "/karta/:id", "destination": "/api/karta?id=:id" }]
++}
+-- 
+2.43.0
+
