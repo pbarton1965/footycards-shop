@@ -1,0 +1,3 @@
+{
+  "rewrites": [{ "source": "/karta/:id", "destination": "/api/karta?id=:id" }]
+}

@@ -3,12 +3,12 @@ import QRCode from "qrcode";
 import {
   ShoppingCart, Search, Plus, Trash2, Sparkles, LayoutGrid,
   BarChart3, Minus, X, PackagePlus, Wand2, Coins, ClipboardList, User2, CheckCircle2,
-  Pencil, Check, LogOut, Lock, RefreshCw, RotateCw, Instagram, Facebook
+  Pencil, Check, LogOut, Lock, RefreshCw, RotateCw
 } from "lucide-react";
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer
-} from "recharts";import FlipCard from "./FlipCard.jsx";
-
+} from "recharts";
+  import FlipCard from "./FlipCard.jsx";
 // ---------- constants ----------
 
 const ACCENT = { tint: "#C9A227", glow: "rgba(201,162,39,0.5)" };
@@ -19,18 +19,12 @@ const CZK = (n) => Number(n).toLocaleString("cs-CZ") + " Kč";
 const SHOP_EMAIL = "pbartonvozice@seznam.cz";
 // TODO: doplň skutečné údaje prodejce — zobrazují se v Obchodních podmínkách a GDPR
 const SELLER = {
-  name: "Petr Bartoň]",
-  address: "Aloise Mareše 180,Mladá Vožice,39143]",
+  name: "[Petr Bartoň]",
+  address: "[Aloise Mareše 180,Mladá Vožice,39143]",
   ico: "[IČO — pokud máš]",
   email: SHOP_EMAIL,
   note: "Prodej jako soukromá osoba (bez IČO) — nejde o podnikatelskou činnost.",
 };
-
-// Odkazy na sociální sítě v patičce obchodu. Další přidáš jako nový řádek {label, handle, url, icon}.
-const SOCIAL = [
-  { label: "Instagram", handle: "@footycardscz", url: "https://www.instagram.com/footycardscz/", icon: Instagram },
-  { label: "Facebook", url: "https://www.facebook.com/profile.php?id=100014208840855", icon: Facebook },
-];
 
 // ---------- local storage (jen košík, údaje kupujícího a vlastní objednávky v tomto zařízení) ----------
 
@@ -59,7 +53,7 @@ const clearAdminPw = () => { try { sessionStorage.removeItem("fc-admin"); } catc
 async function api(path, { method = "GET", body } = {}) {
   const headers = {};
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  if (/^\/api\/(cards|orders|login|notify-test)/.test(path)) {
+  if (/^\/api\/(cards|orders|login)/.test(path)) {
     const pw = getAdminPw();
     if (pw) headers["x-admin-password"] = pw;
   }
@@ -124,9 +118,6 @@ function imageFileToJpeg(file) {
   });
 }
 
-// ---------- card face ----------
-
-// Karta v poměru stran 5:7 (jako skutečná sběratelská karta). Fotka se zobrazí celá, bez ořezu.
 function CardFace({ card, size = "normal", onOpen }) {
   const r = ACCENT;
   const small = size === "small";
@@ -233,10 +224,12 @@ function CardModal({ card, onClose, onAdd }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-    const sides = [["líc", imgUrl(card, "front")], ["rub", imgUrl(card, "back")]].filter(([, s]) => s);
-    const frontSrc = imgUrl(card, "front");
-    const backSrc = imgUrl(card, "back");
- return (
+  const sides = [["líc", imgUrl(card, "front")], ["rub", imgUrl(card, "back")]].filter(([, s]) => s);
+  const frontSrc = imgUrl(card, "front");
+  const backSrc = imgUrl(card, "back");
+  return ( 
+
+  
     <div
       role="dialog"
       aria-modal="true"
@@ -254,6 +247,8 @@ function CardModal({ card, onClose, onAdd }) {
         <div style={{ display: "flex", gap: 16, flexWrap: "wrap", justifyContent: "center", marginBottom: 16 }}>
           {sides.length === 0 ? (
             <div style={{ width: 240 }}><CardFace card={card} /></div>
+      ) : frontSrc && backSrc ? (
+            <div style={{ flex: "1 1 280px", maxWidth: 380 }}><FlipCard front={frontSrc} back={backSrc} alt={card.name} /></div>
           ) : sides.map(([label, src]) => (
             <figure key={label} style={{ margin: 0, flex: "1 1 280px", maxWidth: 380 }}>
               <img src={src} alt={`${card.name} – ${label}`} style={{ width: "100%", aspectRatio: "5 / 7", objectFit: "contain", background: "#12141C", borderRadius: 12, border: "1px solid #2A2E3D", display: "block" }} />
@@ -387,12 +382,12 @@ export default function FootyCardsApp() {
   const cartTotal = cartItems.reduce((s, x) => s + x.card.price * x.qty, 0);
   const cartCount = cartItems.reduce((s, x) => s + x.qty, 0);
 
-  async function placeOrder(buyerInfo) {
+  async function placeOrder(buyerInfo, shipping) {
     if (cartItems.length === 0) return { ok: false, message: "Košík je prázdný." };
     try {
       const data = await api("/api/order", {
         method: "POST",
-        body: { items: cartItems.map(({ card, qty }) => ({ id: card.id, qty })), buyer: buyerInfo, consent: true },
+        body: { items: cartItems.map(({ card, qty }) => ({ id: card.id, qty })), buyer: buyerInfo, shipping, termsAccepted: true },
       });
       setMyOrders((prev) => [data.order, ...prev]);
       setCart({});
@@ -488,14 +483,6 @@ export default function FootyCardsApp() {
         .navbtn:hover { color: #EDEAE0 !important; }
         .card-btn:hover { transform: translateY(-2px); }
         select, input, textarea { outline: none; }
-        .sell-grid { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 40px; }
-        .sell-preview { max-width: 280px; }
-        @media (max-width: 720px) {
-          .sell-grid { grid-template-columns: minmax(0, 1fr); gap: 24px; }
-          .hdr-nav { order: 3; flex: 1 1 100%; justify-content: center; }
-          .hdr-row { padding: 12px 14px !important; gap: 10px !important; }
-          .page-main { padding-left: 14px !important; padding-right: 14px !important; }
-        }
         ::selection { background: #C9A22755; }
         @media (prefers-reduced-motion: reduce) {
           .foil-sweep { animation: none; }
@@ -504,7 +491,7 @@ export default function FootyCardsApp() {
 
       {/* header */}
       <header style={{ borderBottom: "1px solid #23263380", position: "sticky", top: 0, background: "#12141Cee", backdropFilter: "blur(8px)", zIndex: 10 }}>
-        <div className="hdr-row" style={{ maxWidth: 1180, margin: "0 auto", padding: "18px 24px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
+        <div style={{ maxWidth: 1180, margin: "0 auto", padding: "18px 24px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <span style={{ fontSize: 22, color: "#C9A227" }}>⚽</span>
             <span style={{ fontFamily: "'Fraunces', serif", fontWeight: 700, fontSize: 21, letterSpacing: 0.3 }}>
@@ -514,7 +501,7 @@ export default function FootyCardsApp() {
               <span style={{ fontSize: 10.5, color: "#12141C", background: "#C9A227", borderRadius: 999, padding: "2px 8px", fontWeight: 700 }}>SPRÁVCE</span>
             )}
           </div>
-          <nav className="hdr-nav" style={{ display: "flex", gap: 4, background: "#1B1E2A", borderRadius: 22, padding: 4, flexWrap: "wrap", justifyContent: "center" }}>
+          <nav style={{ display: "flex", gap: 4, background: "#1B1E2A", borderRadius: 22, padding: 4, flexWrap: "wrap", justifyContent: "center" }}>
             {tabs.map((t) => (
               <button
                 key={t.id}
@@ -533,20 +520,6 @@ export default function FootyCardsApp() {
             ))}
           </nav>
           <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-            {SOCIAL.map((s) => (
-              <a
-                key={s.label}
-                href={s.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={s.handle ? `${s.label} ${s.handle}` : s.label}
-                title={s.handle ? `${s.label} ${s.handle}` : s.label}
-                className="navbtn"
-                style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 38, height: 38, borderRadius: 10, border: "1px solid #2A2E3D", color: "#C7CBD6" }}
-              >
-                <s.icon size={17} />
-              </a>
-            ))}
             {admin && (
               <button onClick={logout} className="navbtn" title="Odhlásit správce"
                 style={{ display: "flex", alignItems: "center", gap: 6, padding: "9px 12px", borderRadius: 10, border: "1px solid #2A2E3D", background: "transparent", color: "#8B92A6", fontSize: 12.5 }}>
@@ -570,7 +543,7 @@ export default function FootyCardsApp() {
         </div>
       </header>
 
-      <main className="page-main" style={{ maxWidth: 1180, margin: "0 auto", padding: "28px 24px 80px" }}>
+      <main style={{ maxWidth: 1180, margin: "0 auto", padding: "28px 24px 80px" }}>
         {current === "catalog" && (
           <CatalogView
             cards={filtered}
@@ -606,22 +579,6 @@ export default function FootyCardsApp() {
       </main>
 
       <footer style={{ borderTop: "1px solid #23263380", padding: "20px 24px 40px" }}>
-        {SOCIAL.length > 0 && (
-          <div style={{ maxWidth: 1180, margin: "0 auto 16px", display: "flex", gap: 12, flexWrap: "wrap", justifyContent: "center" }}>
-            {SOCIAL.map((s) => (
-              <a
-                key={s.label}
-                href={s.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={s.handle ? `${s.label} ${s.handle}` : s.label}
-                style={{ display: "inline-flex", alignItems: "center", gap: 8, color: "#C9A227", border: "1px solid #C9A22744", borderRadius: 999, padding: "8px 16px", fontSize: 13.5, textDecoration: "none" }}
-              >
-                <s.icon size={16} /> {s.handle || s.label}
-              </a>
-            ))}
-          </div>
-        )}
         <div style={{ maxWidth: 1180, margin: "0 auto", display: "flex", gap: 18, flexWrap: "wrap", justifyContent: "center" }}>
           {[
             { id: "terms", label: "Obchodní podmínky" },
@@ -636,15 +593,28 @@ export default function FootyCardsApp() {
               {l.label}
             </button>
           ))}
-          <button
-            onClick={() => setView("login")}
-            style={{ background: "none", border: "none", color: "#4b5163", fontSize: 12, cursor: "pointer", display: "flex", alignItems: "center", gap: 4 }}
-          >
-            <Lock size={11} /> Správce
-          </button>
-          <div style={{ flex: "1 1 100%", textAlign: "center", fontSize: 11, color: "#4b5163" }}>
-            verze z {typeof __BUILD_DATE__ !== "undefined" ? __BUILD_DATE__ : "vývojová"}
-          </div>
+         <a
+        href="https://www.facebook.com/profile.php?id=100014208840855"
+        target="_blank"
+        rel="noopener noreferrer"
+        style={{ color: "#8B92A6", fontSize: 12.5, textDecoration: "underline", textUnderlineOffset: 3 }}
+      >
+        Facebook
+      </a>
+      <a
+        href="https://www.instagram.com/footycardscz/"
+        target="_blank"
+        rel="noopener noreferrer"
+        style={{ color: "#8B92A6", fontSize: 12.5, textDecoration: "underline", textUnderlineOffset: 3 }}
+      >
+        Instagram
+      </a>
+      <button
+        onClick={() => setView("login")}
+        style={{ background: "none", border: "none", color: "#4b5163", fontSize: 12, cursor: "pointer", display: "flex", alignItems: "center", gap: 4 }}
+      >
+       <Lock size={11} /> Správce
+      </button>
         </div>
       </footer>
 
@@ -668,36 +638,13 @@ function AdminCardControls({ card, onUpdate, onDelete }) {
   const [mode, setMode] = useState("idle"); // idle | edit | confirm
   const [price, setPrice] = useState(String(card.price));
   const [qty, setQty] = useState(String(card.qty));
-  const [front, setFront] = useState(null);
-  const [back, setBack] = useState(null);
-  const [dropBack, setDropBack] = useState(false);
   const [msg, setMsg] = useState("");
   const inp = { width: 70, background: "#12141C", color: "#EDEAE0", border: "1px solid #2A2E3D", borderRadius: 6, padding: "5px 7px", fontSize: 12.5 };
   const btn = { height: 30, borderRadius: 8, border: "1px solid #2A2E3D", background: "transparent", color: "#8B92A6", cursor: "pointer", padding: "0 10px", fontSize: 12, display: "inline-flex", alignItems: "center", gap: 5 };
-  const small = { fontSize: 11.5, color: "#8B92A6" };
 
-  async function pick(e, setter) {
-    const file = e.target.files && e.target.files[0];
-    e.target.value = "";
-    if (!file) return;
-    try {
-      setter(await imageFileToJpeg(file));
-      setMsg("");
-    } catch (err) {
-      setMsg(err.message);
-    }
-  }
-  function cancel() {
-    setMode("idle"); setFront(null); setBack(null); setDropBack(false); setMsg("");
-    setPrice(String(card.price)); setQty(String(card.qty));
-  }
   async function save() {
-    const patch = { price: Number(price), qty: Number(qty) };
-    if (front) patch.image = front;
-    if (back) patch.imageBack = back;
-    else if (dropBack) patch.imageBack = null;
-    const r = await onUpdate(card.id, patch);
-    if (r.ok) { setMode("idle"); setFront(null); setBack(null); setDropBack(false); setMsg(""); } else setMsg(r.message);
+    const r = await onUpdate(card.id, { price: Number(price), qty: Number(qty) });
+    if (r.ok) { setMode("idle"); setMsg(""); } else setMsg(r.message);
   }
   async function remove() {
     const r = await onDelete(card.id);
@@ -706,31 +653,14 @@ function AdminCardControls({ card, onUpdate, onDelete }) {
 
   if (mode === "edit") {
     return (
-      <div style={{ marginTop: 8, display: "grid", gap: 8 }}>
-        <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-          <input aria-label="Cena" style={inp} type="number" min="1" value={price} onChange={(e) => setPrice(e.target.value)} />
-          <span style={small}>Kč</span>
-          <input aria-label="Počet kusů" style={{ ...inp, width: 56 }} type="number" min="0" value={qty} onChange={(e) => setQty(e.target.value)} />
-          <span style={small}>ks</span>
-        </div>
-        <div>
-          <div style={small}>Vyměnit přední stranu {front && <span style={{ color: "#4FD1C5" }}>✓ vybráno</span>}</div>
-          <input aria-label="Nová přední strana" type="file" accept="image/*" onChange={(e) => pick(e, setFront)} style={{ ...small, maxWidth: "100%" }} />
-        </div>
-        <div>
-          <div style={small}>{card.hasBack ? "Vyměnit zadní stranu" : "Přidat zadní stranu"} {back && <span style={{ color: "#4FD1C5" }}>✓ vybráno</span>}</div>
-          <input aria-label="Nová zadní strana" type="file" accept="image/*" onChange={(e) => { setDropBack(false); pick(e, setBack); }} style={{ ...small, maxWidth: "100%" }} />
-          {card.hasBack && !back && (
-            <button type="button" style={{ ...btn, marginTop: 6, color: dropBack ? "#E26D68" : "#8B92A6" }} onClick={() => setDropBack((v) => !v)}>
-              {dropBack ? "Zadní strana bude odebrána (zrušit)" : "Odebrat zadní stranu"}
-            </button>
-          )}
-        </div>
-        <div style={{ display: "flex", gap: 6 }}>
-          <button style={{ ...btn, background: "#C9A227", color: "#12141C", border: "none" }} onClick={save}><Check size={13} /> Uložit</button>
-          <button style={btn} onClick={cancel}>Zrušit</button>
-        </div>
-        {msg && <div role="alert" style={{ fontSize: 11.5, color: "#E26D68" }}>{msg}</div>}
+      <div style={{ marginTop: 8, display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+        <input aria-label="Cena" style={inp} type="number" min="1" value={price} onChange={(e) => setPrice(e.target.value)} />
+        <span style={{ fontSize: 11, color: "#8B92A6" }}>Kč</span>
+        <input aria-label="Počet kusů" style={{ ...inp, width: 56 }} type="number" min="0" value={qty} onChange={(e) => setQty(e.target.value)} />
+        <span style={{ fontSize: 11, color: "#8B92A6" }}>ks</span>
+        <button style={{ ...btn, background: "#C9A227", color: "#12141C", border: "none" }} onClick={save}><Check size={13} /> Uložit</button>
+        <button style={btn} onClick={() => setMode("idle")}>Zrušit</button>
+        {msg && <div style={{ width: "100%", fontSize: 11.5, color: "#B3423E" }}>{msg}</div>}
       </div>
     );
   }
@@ -747,14 +677,25 @@ function AdminCardControls({ card, onUpdate, onDelete }) {
     <div style={{ marginTop: 8, display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
       <button style={btn} onClick={() => setMode("edit")}><Pencil size={12} /> Upravit</button>
       <button style={btn} onClick={() => setMode("confirm")} title="Odebrat z nabídky"><Trash2 size={12} /> Smazat</button>
-      {msg && <div style={{ width: "100%", fontSize: 11.5, color: "#E26D68" }}>{msg}</div>}
+      {msg && <div style={{ width: "100%", fontSize: 11.5, color: "#B3423E" }}>{msg}</div>}
     </div>
   );
 }
 
 function CatalogView({ cards, admin, loadError, onRetry, search, setSearch, sortBy, setSortBy, addToCart, onUpdate, onDelete }) {
-  const [detailId, setDetailId] = useState(null);
-  const detail = detailId ? cards.find((x) => x.id === detailId) : null;
+  // Detail karty má vlastní adresu /karta/<id>, aby se dal sdílet na sociálních sítích.
+  const idFromPath = () => (window.location.pathname.match(/^\/karta\/([A-Za-z0-9]+)/) || [])[1] || null;
+  const [detailId, setDetailIdState] = useState(idFromPath);
+  const setDetailId = (id) => {
+    setDetailIdState(id);
+    try { window.history.pushState(null, "", id ? `/karta/${id}` : "/"); } catch { /* ignore */ }
+  };
+  useEffect(() => {
+    const onPop = () => setDetailIdState(idFromPath());
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+  const detail = detailId && cards ? cards.find((x) => x.id === detailId) : null;
   const selectStyle = {
     background: "#1B1E2A", color: "#EDEAE0", border: "1px solid #2A2E3D",
     borderRadius: 8, padding: "8px 10px", fontSize: 13, fontFamily: "'Inter', sans-serif",
@@ -840,15 +781,64 @@ function CatalogView({ cards, admin, loadError, onRetry, search, setSearch, sort
 function CartView({ items, total, onQty, onRemove, onPlaceOrder, onBack, initialBuyer, onNavigate }) {
   const [buyer, setBuyer] = useState(initialBuyer || { name: "", phone: "", email: "", address: "", note: "" });
   const [agreed, setAgreed] = useState(false);
+  const [pickupPoint, setPickupPoint] = useState(null);
+  const [widgetBusy, setWidgetBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const canOrder = items.length > 0 && buyer.name.trim().length > 0 && buyer.phone.trim().length > 0 && agreed;
+  const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(buyer.email.trim());
+const canOrder = items.length > 0 && buyer.name.trim().length > 0 && buyer.phone.trim().length > 0 && emailValid && agreed && Boolean(pickupPoint);
+
+  async function choosePacketaPoint() {
+    const apiKey = import.meta.env.VITE_PACKETA_API_KEY;
+    if (!apiKey) {
+      setError("Výběr Zásilkovny není nakonfigurován. Prodejce musí doplnit VITE_PACKETA_API_KEY.");
+      return;
+    }
+    setError("");
+    setWidgetBusy(true);
+    try {
+      if (!window.Packeta?.Widget?.pick) {
+        await new Promise((resolve, reject) => {
+          const existing = document.querySelector('script[data-packeta-widget="true"]');
+          if (existing) {
+            existing.addEventListener("load", resolve, { once: true });
+            existing.addEventListener("error", reject, { once: true });
+            if (window.Packeta?.Widget?.pick) resolve();
+            return;
+          }
+          const script = document.createElement("script");
+          script.src = "https://widget.packeta.com/v6/www/js/library.js";
+          script.async = true;
+          script.dataset.packetaWidget = "true";
+          script.onload = resolve;
+          script.onerror = reject;
+          document.head.appendChild(script);
+        });
+      }
+      if (!window.Packeta?.Widget?.pick) throw new Error("Widget Zásilkovny se nepodařilo načíst.");
+      window.Packeta.Widget.pick(apiKey, (point) => {
+        if (!point) { setWidgetBusy(false); return; }
+        setPickupPoint({
+          id: String(point.id || point.pointId || ""),
+          name: String(point.name || point.place || "Výdejní místo"),
+          street: String(point.street || ""),
+          city: String(point.city || ""),
+          zip: String(point.zip || point.zipCode || ""),
+          country: String(point.country || "cz"),
+        });
+        setWidgetBusy(false);
+      });
+    } catch {
+      setError("Výběr výdejního místa se nepodařilo otevřít. Zkus to prosím znovu.");
+      setWidgetBusy(false);
+    }
+  }
 
   async function submit() {
     if (!canOrder || busy) return;
     setBusy(true);
     setError("");
-    const r = await onPlaceOrder(buyer);
+    const r = await onPlaceOrder(buyer, { method: "packeta", pickupPoint });
     setBusy(false);
     if (!r.ok) setError(r.message);
   }
@@ -900,6 +890,19 @@ function CartView({ items, total, onQty, onRemove, onPlaceOrder, onBack, initial
           </div>
 
           <div style={{ background: "#1B1E2A", border: "1px solid #23263380", borderRadius: 12, padding: 16, marginBottom: 20 }}>
+            <h3 style={{ fontFamily: "'Fraunces', serif", fontSize: 15, fontWeight: 600, margin: "0 0 10px" }}>Doprava</h3>
+            <div style={{ fontSize: 13, color: "#EDEAE0", marginBottom: 8 }}>Zásilkovna – výdejní místo nebo Z-BOX</div>
+            <button type="button" onClick={choosePacketaPoint} disabled={widgetBusy}
+              style={{ background: "#C9A227", color: "#12141C", border: "none", borderRadius: 8, padding: "9px 12px", fontWeight: 600, cursor: "pointer" }}>
+              {widgetBusy ? "Načítám výběr…" : pickupPoint ? "Změnit výdejní místo" : "Vybrat výdejní místo"}
+            </button>
+            {pickupPoint && <div style={{ fontSize: 12.5, color: "#C7CBD6", marginTop: 8 }}>
+              Vybráno: {pickupPoint.name}{pickupPoint.street ? `, ${pickupPoint.street}` : ""}{pickupPoint.city ? `, ${pickupPoint.city}` : ""}{pickupPoint.zip ? ` ${pickupPoint.zip}` : ""}
+            </div>}
+            <div style={{ fontSize: 11.5, color: "#8B92A6", marginTop: 8 }}>Cena dopravy se domluví a potvrdí před uzavřením objednávky; součet níže zahrnuje pouze karty.</div>
+          </div>
+
+          <div style={{ background: "#1B1E2A", border: "1px solid #23263380", borderRadius: 12, padding: 16, marginBottom: 20 }}>
             <h3 style={{ fontFamily: "'Fraunces', serif", fontSize: 15, fontWeight: 600, margin: "0 0 14px", display: "flex", alignItems: "center", gap: 8 }}>
               <User2 size={15} color="#C9A227" /> Údaje kupujícího
             </h3>
@@ -915,8 +918,15 @@ function CartView({ items, total, onQty, onRemove, onPlaceOrder, onBack, initial
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 12 }}>
               <div>
-                <label style={label}>E-mail</label>
-                <input style={inputStyle} value={buyer.email} onChange={(e) => setBuyer({ ...buyer, email: e.target.value })} placeholder="jan@email.cz" />
+            <label style={label}>E-mail *</label> 
+             <input
+  type="email"
+  required
+  style={inputStyle}
+  value={buyer.email}
+  onChange={(e) => setBuyer({ ...buyer, email: e.target.value })}
+  placeholder="jan@email.cz"
+/>   
               </div>
               <div>
                 <label style={label}>Adresa pro zaslání</label>
@@ -945,8 +955,8 @@ function CartView({ items, total, onQty, onRemove, onPlaceOrder, onBack, initial
             <label htmlFor="agree" style={{ fontSize: 12.5, color: "#C7CBD6", lineHeight: 1.5 }}>
               Souhlasím s{" "}
               <button type="button" onClick={() => onNavigate("terms")} style={{ background: "none", border: "none", padding: 0, color: "#C9A227", textDecoration: "underline", cursor: "pointer", fontSize: "inherit" }}>obchodními podmínkami</button>
-              {" "}a{" "}
-              <button type="button" onClick={() => onNavigate("privacy")} style={{ background: "none", border: "none", padding: 0, color: "#C9A227", textDecoration: "underline", cursor: "pointer", fontSize: "inherit" }}>zpracováním osobních údajů</button>.
+              {" "}a potvrzuji, že jsem se seznámil(a) s{" "}
+              <button type="button" onClick={() => onNavigate("privacy")} style={{ background: "none", border: "none", padding: 0, color: "#C9A227", textDecoration: "underline", cursor: "pointer", fontSize: "inherit" }}>informacemi o zpracování osobních údajů</button>.
             </label>
           </div>
           <button
@@ -963,7 +973,7 @@ function CartView({ items, total, onQty, onRemove, onPlaceOrder, onBack, initial
           </button>
           {!canOrder && (
             <div style={{ fontSize: 12, color: "#8B92A6", marginTop: 8, textAlign: "center" }}>
-              {!agreed ? "Potvrď prosím souhlas s podmínkami." : "Vyplň prosím jméno a telefon."}
+              {!pickupPoint ? "Vyber prosím výdejní místo Zásilkovny." : !agreed ? "Potvrď prosím souhlas s podmínkami." : "Vyplň prosím jméno a telefon a platný e-mail."}
             </div>
           )}
         </>
@@ -1024,28 +1034,18 @@ function OrderCard({ order: o, admin = false, onCancel }) {
         </span>
         <span style={{ fontFamily: "'Fraunces', serif", fontSize: 17, fontWeight: 600, color: "#C9A227" }}>{CZK(o.total)}</span>
       </div>
-      {admin && o.notify && (() => {
-        const st = (v) => (v === true || v === "ok" ? "ok" : v === "off" || v == null ? "off" : "error");
-        const t = st(o.notify.telegram);
-        const m = st(o.notify.email);
-        return (
-          <div style={{ marginBottom: 12 }}>
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-              {t === "ok" && badge(true, "Telegram odeslán")}
-              {t === "error" && badge(false, "Telegram selhal")}
-              {t === "off" && badge(false, "Telegram není nastavený")}
-              {m === "ok" && badge(true, "E-mail odeslán")}
-              {m === "error" && badge(false, "E-mail selhal")}
-            </div>
-            {t !== "ok" && o.notify.telegramNote && (
-              <div style={{ fontSize: 12, color: "#E26D68", marginTop: 6, lineHeight: 1.5 }}>{o.notify.telegramNote}</div>
-            )}
-            {m === "error" && o.notify.emailNote && (
-              <div style={{ fontSize: 12, color: "#E26D68", marginTop: 6, lineHeight: 1.5 }}>{o.notify.emailNote}</div>
-            )}
-          </div>
-        );
-      })()}
+      {admin && o.notify && (
+        <div style={{ marginBottom: 12, display: "flex", gap: 6, flexWrap: "wrap" }}>
+          {badge(o.notify.telegram, o.notify.telegram ? "Telegram odeslán" : "Telegram neodeslán")}
+          {badge(o.notify.email, o.notify.email ? "E-mail odeslán" : "E-mail neodeslán")}
+        </div>
+      )}
+      {o.shipping?.method === "packeta" && o.shipping.pickupPoint && (
+        <div style={{ fontSize: 12.5, color: "#C7CBD6", background: "#12141C", border: "1px solid #23263380", borderRadius: 8, padding: "8px 10px", marginBottom: 12 }}>
+          <strong>Zásilkovna:</strong> {o.shipping.pickupPoint.name}{o.shipping.pickupPoint.street ? `, ${o.shipping.pickupPoint.street}` : ""}{o.shipping.pickupPoint.city ? `, ${o.shipping.pickupPoint.city}` : ""}{o.shipping.pickupPoint.zip ? ` ${o.shipping.pickupPoint.zip}` : ""}
+          <div style={{ color: "#8B92A6" }}>ID výdejního místa: {o.shipping.pickupPoint.id}</div>
+        </div>
+      )}
       {o.buyer && (
         <div style={{ fontSize: 12.5, color: "#EDEAE0", background: "#12141C", border: "1px solid #23263380", borderRadius: 8, padding: "8px 10px", marginBottom: 12 }}>
           <div style={{ fontWeight: 600 }}>{o.buyer.name}</div>
@@ -1109,52 +1109,6 @@ function OrdersView({ orders }) {
   );
 }
 
-function NotifyTest() {
-  const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState(null);
-  const [err, setErr] = useState("");
-
-  async function run() {
-    setBusy(true);
-    setErr("");
-    setResult(null);
-    try {
-      setResult(await api("/api/notify-test", { method: "POST" }));
-    } catch (e) {
-      setErr(e.message);
-    }
-    setBusy(false);
-  }
-
-  const mark = (ok) => (ok === true ? "✓" : ok === false ? "✗" : "•");
-  const color = (ok) => (ok === true ? "#4FD1C5" : ok === false ? "#E26D68" : "#8B92A6");
-
-  return (
-    <div style={{ marginBottom: 18 }}>
-      <button onClick={run} disabled={busy}
-        style={{ background: "transparent", border: "1px solid #C9A22766", color: "#C9A227", borderRadius: 8, padding: "8px 14px", fontSize: 12.5, cursor: busy ? "wait" : "pointer" }}>
-        {busy ? "Testuji…" : "Otestovat oznámení (Telegram, e-mail)"}
-      </button>
-      {err && <div role="alert" style={{ color: "#E26D68", fontSize: 13, marginTop: 8 }}>{err}</div>}
-      {result && (
-        <div style={{ marginTop: 10, background: "#1B1E2A", border: "1px solid #23263380", borderRadius: 10, padding: 14, fontSize: 13, lineHeight: 1.55 }}>
-          {[["Telegram", result.telegram], ["E-mail", result.email]].map(([name, part]) => (
-            <div key={name} style={{ marginBottom: 10 }}>
-              <div style={{ fontWeight: 600, marginBottom: 4 }}>{name}</div>
-              {part.report.map((l, i) => (
-                <div key={i} style={{ color: color(l.ok), display: "flex", gap: 8 }}>
-                  <span style={{ width: 14, flexShrink: 0 }}>{mark(l.ok)}</span>
-                  <span style={{ color: l.ok === false ? "#F0A9A5" : "#C7CBD6" }}>{l.text}</span>
-                </div>
-              ))}
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 function AdminOrdersView({ showToast, refreshCards, onUnauthorized }) {
   const [orders, setOrders] = useState(null);
   const [err, setErr] = useState("");
@@ -1193,7 +1147,6 @@ function AdminOrdersView({ showToast, refreshCards, onUnauthorized }) {
           <RefreshCw size={13} /> Obnovit
         </button>
       </div>
-      <NotifyTest />
       {err && <div role="alert" style={{ color: "#E26D68", fontSize: 13, marginBottom: 12 }}>{err}</div>}
       {orders === null ? (
         <div style={{ color: "#8B92A6", textAlign: "center", padding: 40 }}>Načítám…</div>
@@ -1452,58 +1405,100 @@ function TermsView() {
   return (
     <LegalPage title="Obchodní podmínky">
       <p style={{ fontSize: 12.5, color: "#8B92A6" }}>
-        Toto je obecná šablona, ne hotový právní dokument. {SELLER.note}
+        Výchozí šablona, kterou je před zveřejněním potřeba přizpůsobit skutečnému postavení prodávajícího, jeho kontaktním údajům a podmínkám dopravy.
       </p>
-      <H2>1. Prodejce</H2>
+      <H2>1. Prodávající</H2>
       <p>{SELLER.name}, {SELLER.address}. IČO: {SELLER.ico}. Kontakt: {SELLER.email}.</p>
-      <H2>2. Uzavření kupní smlouvy</H2>
-      <p>Odesláním objednávky v košíku kupující potvrzuje souhlas s cenou, popisem a stavem vybraných karet. Kupní smlouva vzniká potvrzením objednávky prodejcem (e-mailem nebo jinou domluvou).</p>
-      <H2>3. Cena a platba</H2>
-      <p>Ceny karet jsou uvedené u každé nabídky v Kč. Platit lze bankovním převodem pomocí QR kódu, který se zobrazí po odeslání objednávky. Doručení se domlouvá individuálně — prodejce kupujícího po odeslání objednávky kontaktuje.</p>
-      <H2>4. Odstoupení od smlouvy (14 dní)</H2>
-      <p>Kupující má právo odstoupit od smlouvy do 14 dnů od převzetí zboží bez udání důvodu, a to písemně na e-mail {SELLER.email}. Zboží je nutné vrátit nepoškozené, kompletní, ideálně v původním stavu. Peníze budou vráceny do 14 dnů od doručení vráceného zboží.</p>
-      <H2>5. Stav karet</H2>
-      <p>Stav každé karty (Mint, Near Mint, Excellent, Použitá) je uveden v nabídce. Drobné odchylky dané povahou sběratelského zboží nejsou vadou.</p>
-      <H2>6. Závěrečná ustanovení</H2>
-      <p>Vztahy neupravené těmito podmínkami se řídí občanským zákoníkem (zákon č. 89/2012 Sb.).</p>
+
+      <H2>2. Nabídka a stav karet</H2>
+      <p>Každá karta je popsána vlastním názvem, cenou, dostupným množstvím a uvedeným stavem. Kupující se před objednáním seznámí s popisem a fotografiemi konkrétní karty. U sběratelských karet může být běžné opotřebení odpovídající uvedenému stavu; popis stavu však neomezuje práva z vadného plnění, která nelze smluvně vyloučit.</p>
+
+      <H2>3. Objednávka a uzavření smlouvy</H2>
+      <p>Odesláním objednávky kupující předkládá návrh na uzavření kupní smlouvy. Objednávka se uloží a prodávající kupujícího kontaktuje. Kupní smlouva je uzavřena potvrzením objednávky prodávajícím. Potvrzení přijetí objednávky samo o sobě není potvrzením jejího přijetí prodávajícím.</p>
+
+      <H2>4. Cena, platba a dodání</H2>
+      <p>Ceny karet jsou uvedeny v českých korunách. Součet v košíku zahrnuje ceny karet; případná cena dopravy v něm není zahrnuta a bude kupujícímu sdělena před potvrzením objednávky. Způsob a cenu dopravy si strany dohodnou individuálně.</p>
+      <p>Je-li u objednávky zobrazen QR kód, lze zaplatit bankovním převodem podle uvedených údajů. Není-li QR platba dostupná, prodávající s kupujícím dohodne jiný způsob platby. Údaje k platbě a variabilní symbol musí odpovídat konkrétní objednávce.</p>
+
+      <H2>5. Odstoupení od smlouvy</H2>
+      <p>Pokud prodávající při konkrétním prodeji jedná jako podnikatel a kupující jako spotřebitel, může kupující u smlouvy uzavřené na dálku odstoupit bez udání důvodu do 14 dnů ode dne převzetí zboží, nestanoví-li zákon výjimku. Lhůta je zachována, pokud kupující odešle oznámení o odstoupení před jejím uplynutím.</p>
+      <p>Odstoupení lze oznámit na {SELLER.email} jednoznačným prohlášením, ze kterého je patrné, od které objednávky nebo její části kupující odstupuje. Zboží odešle kupující zpět bez zbytečného odkladu, nejpozději do 14 dnů od oznámení odstoupení, na adresu {SELLER.address}. Lhůta je zachována, pokud kupující odešle zboží před jejím uplynutím.</p>
+      <p>Přímé náklady na vrácení zboží nese kupující, pokud o tom byl před uzavřením smlouvy informován; jinak je nese prodávající. Prodávající vrátí všechny přijaté platby včetně nákladů na dodání ve výši odpovídající nejlevnějšímu nabízenému způsobu dodání, a to do 14 dnů od odstoupení a stejným způsobem, jakým platbu přijal, pokud se strany nedohodnou jinak. S vrácením peněz může vyčkat do chvíle, kdy obdrží vrácené zboží nebo doklad o jeho odeslání, podle toho, co nastane dříve. Kupující odpovídá za snížení hodnoty zboží, které vzniklo nakládáním nad rámec nezbytný k seznámení se s jeho povahou, vlastnostmi a funkčností.</p>
+      <p>Pokud prodávající při konkrétním prodeji nejedná jako podnikatel, zákonné spotřebitelské právo na odstoupení od smlouvy uzavřené na dálku se neuplatní; prodávající a kupující se však mohou na vrácení zboží dohodnout.</p>
+      <p>Vzorový formulář pro případ, že se na smlouvu vztahuje zákonné právo spotřebitele na odstoupení:</p>
+      <div style={{ padding: 12, border: "1px solid #2A2E3D", borderRadius: 8 }}>
+        <p>Adresát: {SELLER.name}, {SELLER.address}, {SELLER.email}</p>
+        <p>Oznamuji, že tímto odstupuji od smlouvy o nákupu tohoto zboží: [název karty].</p>
+        <p>Číslo objednávky: [číslo]. Datum objednání / datum převzetí: [datum].</p>
+        <p>Jméno a příjmení spotřebitele: [údaj]. Adresa spotřebitele: [adresa].</p>
+        <p>Podpis spotřebitele (pouze při oznámení v listinné podobě): [podpis]. Datum: [datum].</p>
+      </div>
+
+      <H2>6. Práva z vadného plnění a reklamace</H2>
+      <p>Vadu nebo nesoulad karty s jejím popisem může kupující oznámit na {SELLER.email}. Uvede číslo objednávky, kartu a popis problému; fotografie může pomoci věc posoudit. Práva kupujícího a způsob vyřízení se řídí právními předpisy a postavením stran. Uvedený stav karty ani její běžné opotřebení samo o sobě nevylučuje práva z vady, která nebyla v popisu uvedena nebo kterou nelze smluvně vyloučit.</p>
+
+      <H2>7. Mimosoudní řešení spotřebitelských sporů</H2>
+      <p>Je-li kupující spotřebitelem a prodávající podnikatelem, může se kupující s nevyřešeným spotřebitelským sporem obrátit na Českou obchodní inspekci v rámci mimosoudního řešení sporů. Více informací je na <a href="https://coi.gov.cz/" target="_blank" rel="noreferrer" style={{ color: "#C9A227" }}>coi.gov.cz</a>.</p>
+
+      <H2>8. Závěrečná ustanovení</H2>
+      <p>Právní vztahy se řídí právním řádem České republiky. Nic v těchto podmínkách neomezuje práva, od kterých se nelze odchýlit v neprospěch kupujícího.</p>
     </LegalPage>
   );
 }
-
 function PrivacyView() {
   return (
     <LegalPage title="Ochrana osobních údajů">
       <p style={{ fontSize: 12.5, color: "#8B92A6" }}>
-        Obecná šablona v souladu se zásadami GDPR — doporučujeme nechat zkontrolovat, začneš-li prodávat pravidelně.
+        Tyto informace popisují zpracování údajů při objednávce v obchodě. Před zveřejněním správce doplní a ověří své identifikační údaje, konkrétní poskytovatele e-mailu a Telegramu, případné předávání údajů mimo EU včetně použitých záruk a pravidla uchovávání podle skutečného nastavení.
       </p>
-      <H2>1. Správce údajů</H2>
-      <p>{SELLER.name}, kontakt: {SELLER.email}.</p>
+
+      <H2>1. Správce osobních údajů</H2>
+      <p>Správcem je {SELLER.name}, {SELLER.address}. Kontakt pro dotazy a uplatnění práv: {SELLER.email}.</p>
+
       <H2>2. Jaké údaje zpracováváme</H2>
-      <p>Při odeslání objednávky ukládáme jméno, telefon, nepovinně e-mail, adresu a poznámku, které kupující sám vyplní v košíku — pouze za účelem vyřízení objednávky.</p>
-      <H2>3. Účel a doba zpracování</H2>
-      <p>Údaje slouží výhradně ke komunikaci ohledně objednávky a jejímu doručení. Uchovávají se po dobu nutnou k vyřízení objednávky a případné reklamaci.</p>
-      <H2>4. Kdo má k údajům přístup</H2>
-      <p>Údaje se ukládají v databázi obchodu a prodejce o nich dostane oznámení (zprávou nebo e-mailem). Jsou přístupné jen prodejci a neposkytují se dalším osobám. Kopie vlastní objednávky si kupující ukládá také ve svém zařízení.</p>
-      <H2>5. Práva kupujícího</H2>
-      <p>Kupující má právo požádat o výmaz, opravu nebo přehled svých údajů — stačí napsat na {SELLER.email}.</p>
+      <p>Pro objednávku jsou povinné jméno, telefon a e-mail. Dále zpracováváme položky objednávky, jejich počet a cenu, celkovou částku, číslo a datum objednávky, platební částku a variabilní symbol. Dodací adresu a poznámku může kupující vyplnit dobrovolně.</p>
+
+      <H2>3. Účel a právní základ</H2>
+      <p>Údaje používáme k přijetí a vyřízení objednávky, komunikaci s kupujícím, předání zboží a zpracování platby. Právním základem je jednání před uzavřením smlouvy a plnění kupní smlouvy. Údaje, které je nutné uchovat podle právních předpisů, zpracováváme za účelem splnění právní povinnosti. Údaje potřebné k uplatnění nebo obraně právních nároků můžeme uchovávat na základě oprávněného zájmu. Bez povinných údajů nelze objednávku odeslat; adresa a poznámka jsou nepovinné.</p>
+
+      <H2>4. Kdo může údaje obdržet</H2>
+      <p>K údajům má přístup prodávající. Objednávky se ukládají u poskytovatele hostingu a databáze připojených k aplikaci (Vercel a podle nastavení Vercel KV nebo Upstash Redis). Při zajištění dopravy předá prodávající Zásilkovně (Packeta) údaje potřebné k doručení, zejména jméno, telefon, e-mail a vybrané výdejní místo. Pokud jsou zapnutá e-mailová oznámení, údaje z objednávky se předávají poskytovateli SMTP služby; oznámení prodejci se posílá na nastavenou adresu a potvrzení objednávky na e-mail kupujícího. Pokud jsou zapnutá oznámení přes Telegram, údaje z objednávky se odešlou také do nastaveného Telegram chatu. Rozsah předávaných údajů odpovídá obsahu oznámení a může zahrnovat jméno, telefon, e-mail, adresu, poznámku i obsah objednávky.</p>
+
+      <H2>5. Uložení údajů</H2>
+      <p>Objednávky jsou uloženy v databázi aplikace. Aplikace je po vyřízení automaticky nemaže; správce musí jejich potřebnost pravidelně posoudit a odstranit údaje, které už nejsou potřebné pro vyřízení objednávky, právní povinnosti nebo ochranu právních nároků. Údaje, které je nutné uchovat podle zákona, se uchovávají po dobu stanovenou příslušným předpisem.</p>
+      <p>Na zařízení kupujícího aplikace ukládá do místního úložiště prohlížeče vyplněné kontaktní údaje a kopie vlastních objednávek. Tyto údaje zůstávají v prohlížeči, dokud kupující nevymaže data tohoto webu nebo dokud je aplikace nepřepíše či neodstraní.</p>
+
+      <H2>6. Práva kupujícího</H2>
+      <p>Kupující může požádat o přístup ke svým údajům, jejich opravu, výmaz nebo omezení zpracování. Může vznést námitku proti zpracování založenému na oprávněném zájmu. O přenositelnost může požádat u údajů zpracovávaných automatizovaně na základě smlouvy nebo souhlasu. Žádost lze poslat na {SELLER.email}. Výmaz se nevztahuje na údaje, které musí správce dále uchovávat podle zákona nebo které potřebuje k uplatnění či obraně právních nároků.</p>
+      <p>Kupující může podat stížnost u <a href="https://uoou.gov.cz/" target="_blank" rel="noreferrer" style={{ color: "#C9A227" }}>Úřadu pro ochranu osobních údajů</a>, pokud se domnívá, že zpracování jeho údajů porušuje právní předpisy.</p>
+
+      <H2>7. Automatizované rozhodování</H2>
+      <p>Aplikace nepoužívá automatizované rozhodování ani profilování, které by pro kupujícího mělo právní nebo obdobně významné účinky.</p>
     </LegalPage>
   );
 }
-
 function ComplaintsView() {
   return (
     <LegalPage title="Reklamační řád">
       <p style={{ fontSize: 12.5, color: "#8B92A6" }}>
-        Obecná šablona, ne hotový právní dokument.
+        Tento postup se použije podle právních předpisů a podle toho, zda prodávající při konkrétním prodeji jedná jako podnikatel. Zvláštní spotřebitelská pravidla níže platí při prodeji podnikatelem spotřebiteli.
       </p>
-      <H2>1. Uplatnění reklamace</H2>
-      <p>Reklamaci lze uplatnit e-mailem na {SELLER.email}, ideálně s popisem vady a fotografií karty.</p>
-      <H2>2. Lhůta pro vyřízení</H2>
-      <p>Reklamace bude vyřízena nejpozději do 30 dnů od jejího uplatnění, pokud se strany nedohodnou jinak.</p>
-      <H2>3. Co reklamace nezahrnuje</H2>
-      <p>Reklamaci nelze uplatnit na vady odpovídající uvedenému stavu karty (např. běžné opotřebení u karty ve stavu „Použitá"), pokud byl stav v nabídce správně popsán.</p>
-      <H2>4. Řešení sporu</H2>
-      <p>Nedojde-li k dohodě, může se kupující obrátit na Českou obchodní inspekci (coi.cz) nebo příslušný soud.</p>
+
+      <H2>1. Jak reklamaci uplatnit</H2>
+      <p>Vadu nebo nesoulad karty s jejím popisem oznamte e-mailem na {SELLER.email}. Uveďte své jméno, číslo objednávky, název nebo jiné označení karty a popis vady včetně toho, kdy jste ji zjistili. Fotografie může posouzení usnadnit, její přiložení však není podmínkou pro oznámení vady. Prodávající s vámi domluví další postup a případné předání karty k posouzení.</p>
+
+      <H2>2. Potvrzení a vyřízení reklamace</H2>
+      <p>Pokud prodávající jedná jako podnikatel a kupující jako spotřebitel, prodávající potvrdí přijetí reklamace a uvede její datum, obsah a požadovaný způsob vyřízení. Reklamaci včetně odstranění vady vyřídí a spotřebitele o vyřízení informuje bez zbytečného odkladu, nejpozději do 30 dnů od uplatnění, pokud se s ním nedohodne na delší lhůtě. Marné uplynutí této lhůty zakládá spotřebiteli práva stanovená zákonem.</p>
+      <p>V ostatních případech se způsob a lhůta řešení posuzují podle příslušných pravidel občanského zákoníku a konkrétní smlouvy.</p>
+
+      <H2>3. Posouzení vady a práva kupujícího</H2>
+      <p>Práva z vady se posuzují podle právního postavení stran, povahy vady, okamžiku jejího projevení a informací, které byly kupujícímu sděleny před uzavřením smlouvy. Při spotřebitelském prodeji se uplatní zákonná práva z vadného plnění. U soukromého prodeje se použijí příslušná pravidla občanského zákoníku pro daný vztah.</p>
+
+      <H2>4. Stav sběratelských karet</H2>
+      <p>Stav „Mint“, „Near Mint“, „Excellent“ nebo „Použitá“ a konkrétní popis či fotografie pomáhají vymezit vlastnosti nabízené karty. Opotřebení nebo vada, která byla před koupí konkrétně a srozumitelně popsána a zohledněna v nabídce, se posuzuje s ohledem na tento popis. Samotné označení stavu však nevylučuje práva z jiné, nepopsané vady ani práva, která nelze smluvně omezit.</p>
+
+      <H2>5. Mimosoudní řešení spotřebitelských sporů</H2>
+      <p>Pokud spor vznikne mezi spotřebitelem a prodávajícím, který při prodeji jedná jako podnikatel, a nepodaří se jej vyřešit přímo, může spotřebitel podat návrh na mimosoudní řešení sporu u České obchodní inspekce. Informace jsou na <a href="https://coi.gov.cz/informace-o-adr/" target="_blank" rel="noreferrer" style={{ color: "#C9A227" }}>coi.gov.cz/informace-o-adr</a>.</p>
     </LegalPage>
   );
 }

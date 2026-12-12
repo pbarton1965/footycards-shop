@@ -1,7 +1,7 @@
-// /api/order  POST (veřejné) — vytvoří objednávku, atomicky odečte sklad, pošle oznámení
+// /api/order POST — vytvoří objednávku, odečte sklad a odešle oznámení
 import { redis, dbConfigured } from "../lib/redis.js";
 import { rateLimited } from "../lib/auth.js";
-import { notifyAll } from "../lib/notify.js";
+import { notifyAll, sendCustomerEmail } from "../lib/notify.js";
 import { buildSpd, czAccountToIban } from "../lib/payment.js";
 import { str, int, CZK, fail } from "../lib/util.js";
 
@@ -17,12 +17,31 @@ export default async function handler(req, res) {
     address: str(b.buyer?.address, 200),
     note: str(b.buyer?.note, 500),
   };
-  if (!buyer.name || buyer.phone.length < 3) return fail(res, 400, "invalid_buyer", "Vyplň jméno a telefon.");
-  if (b.consent !== true) return fail(res, 400, "no_consent", "Je potřeba souhlas s podmínkami.");
+
+  if (!buyer.name || buyer.phone.length < 3)
+    return fail(res, 400, "invalid_buyer", "Vyplň jméno a telefon.");
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(buyer.email))
+    return fail(res, 400, "invalid_email", "Zadej platný e-mail.");
+  const rawPoint = b.shipping?.pickupPoint || {};
+  const pickupPoint = {
+    id: str(rawPoint.id, 80),
+    name: str(rawPoint.name, 120),
+    street: str(rawPoint.street, 120),
+    city: str(rawPoint.city, 100),
+    zip: str(rawPoint.zip, 20),
+    country: str(rawPoint.country, 8),
+  };
+  const shipping = b.shipping?.method === "packeta" && pickupPoint.id && pickupPoint.name
+    ? { method: "packeta", pickupPoint }
+    : null;
+  if (!shipping)
+    return fail(res, 400, "invalid_shipping", "Vyber platné výdejní místo Zásilkovny.");
+
+  if (b.termsAccepted !== true)
+    return fail(res, 400, "terms_not_accepted", "Je potřeba potvrdit obchodní podmínky.");
   if (!Array.isArray(b.items) || b.items.length < 1 || b.items.length > 30)
     return fail(res, 400, "invalid_items", "Košík je prázdný.");
 
-  // sloučení duplicit a kontrola množství
   const wanted = new Map();
   for (const it of b.items) {
     const qty = int(it?.qty, 1, 99);
@@ -31,8 +50,10 @@ export default async function handler(req, res) {
     wanted.set(it.id, (wanted.get(it.id) || 0) + qty);
   }
 
-  const taken = []; // pro případný návrat na sklad
-  const rollback = async () => { for (const [id, qty] of taken) await redis("HINCRBY", "stock", id, qty); };
+  const taken = [];
+  const rollback = async () => {
+    for (const [id, qty] of taken) await redis("HINCRBY", "stock", id, qty);
+  };
 
   try {
     if (await rateLimited(req, "order", 5, 3600))
@@ -42,7 +63,8 @@ export default async function handler(req, res) {
     const raws = await redis("HMGET", "cards", ...ids);
     const cards = raws.map((r) => (r ? JSON.parse(r) : null));
     const missing = cards.findIndex((c) => !c);
-    if (missing !== -1) return fail(res, 409, "card_missing", "Některá karta už v nabídce není. Obnov stránku.");
+    if (missing !== -1)
+      return fail(res, 409, "card_missing", "Některá karta už v nabídce není. Obnov stránku.");
 
     for (let i = 0; i < ids.length; i++) {
       const left = await redis("HINCRBY", "stock", ids[i], -wanted.get(ids[i]));
@@ -53,16 +75,28 @@ export default async function handler(req, res) {
       }
     }
 
-    const items = cards.map((c) => ({ id: c.id, name: c.name, qty: wanted.get(c.id), price: c.price }));
+    const items = cards.map((c) => ({
+      id: c.id,
+      name: c.name,
+      qty: wanted.get(c.id),
+      price: c.price,
+    }));
     const total = items.reduce((s, i) => s + i.price * i.qty, 0);
     const vs = String(100000 + Number(await redis("INCR", "order_seq")));
     const date = new Date().toISOString();
 
     const account = process.env.PAYMENT_ACCOUNT || "";
-    const spd = buildSpd({ account, amount: total, vs, message: `FootyCardscz objednavka ${vs}` });
-    const payment = spd ? { account, iban: czAccountToIban(account), amount: total, vs, spd } : null;
+    const spd = buildSpd({
+      account,
+      amount: total,
+      vs,
+      message: `FootyCardscz objednavka ${vs}`,
+    });
+    const payment = spd
+      ? { account, iban: czAccountToIban(account), amount: total, vs, spd }
+      : null;
 
-    const order = { id: vs, date, items, total, buyer, payment, notify: {} };
+    const order = { id: vs, date, items, total, buyer, shipping, payment, notify: {} };
     await redis("HSET", "orders", vs, JSON.stringify(order));
 
     const subject = `Nová objednávka #${vs}`;
@@ -73,28 +107,67 @@ export default async function handler(req, res) {
       buyer.email ? `E-mail: ${buyer.email}` : null,
       buyer.address ? `Adresa: ${buyer.address}` : null,
       buyer.note ? `Poznámka: ${buyer.note}` : null,
+      `Doprava: Zásilkovna – ${pickupPoint.name}${pickupPoint.street ? `, ${pickupPoint.street}` : ""}${pickupPoint.city ? `, ${pickupPoint.city}` : ""}${pickupPoint.zip ? ` ${pickupPoint.zip}` : ""} (ID ${pickupPoint.id})`,
+      "Cena dopravy bude potvrzena před uzavřením smlouvy.",
       "",
       "Karty:",
       ...items.map((i) => `- ${i.qty}× ${i.name} — ${CZK(i.price * i.qty)}`),
       "",
       `Celkem: ${CZK(total)}`,
-      payment ? `Platba QR kódem, variabilní symbol: ${vs}` : "Platbu domluv s kupujícím.",
+      payment
+        ? `Číslo účtu: ${account}\nČástka: ${CZK(total)}\nVariabilní symbol: ${vs}`
+        : "Platbu domluv s kupujícím.",
     ].filter((l) => l !== null);
+
+    // Oznámení pro prodejce a Telegram
     const notify = await notifyAll(subject, lines.join("\n"));
-    const state = (n) => (n.attempted ? (n.ok ? "ok" : "error") : "off");
+
+    // Samostatné potvrzení zákazníkovi
+    const customerLines = [
+      `Dobrý den, ${buyer.name},`,
+      "",
+      `děkujeme za objednávku v obchodě FootyCardscz.`,
+      `Vaše objednávka číslo: #${vs}`,
+      "",
+      "Objednané kartičky:",
+      ...items.map((i) => `- ${i.qty}× ${i.name} — ${CZK(i.price * i.qty)}`),
+      "",
+      `Mezisoučet karet: ${CZK(total)}`,
+      "Cena dopravy bude potvrzena před uzavřením smlouvy.",
+      "",
+      payment ? "Platební údaje:" : "Způsob platby bude domluven individuálně.",
+      ...(payment
+        ? [
+            `Číslo účtu: ${account}`,
+            `Částka: ${CZK(total)}`,
+            `Variabilní symbol: ${vs}`,
+          ]
+        : []),
+      "",
+      `Výdejní místo Zásilkovny: ${pickupPoint.name}${pickupPoint.street ? `, ${pickupPoint.street}` : ""}${pickupPoint.city ? `, ${pickupPoint.city}` : ""}${pickupPoint.zip ? ` ${pickupPoint.zip}` : ""} (ID ${pickupPoint.id})`,
+      buyer.address ? `Dodací adresa: ${buyer.address}` : null,
+      "",
+      "Děkujeme za nákup.",
+      "FootyCardscz",
+    ].filter((l) => l !== null);
+
+    const customerEmail = buyer.email
+      ? await sendCustomerEmail(
+          buyer.email,
+          `Potvrzení objednávky #${vs} – FootyCardscz`,
+          customerLines.join("\n")
+        )
+      : { attempted: false, ok: false };
+
     order.notify = {
-      telegram: state(notify.telegram),
-      telegramNote: notify.telegram.attempted
-        ? (notify.telegram.ok ? null : notify.telegram.hint)
-        : "Telegram není nastavený: chybí TELEGRAM_BOT_TOKEN nebo TELEGRAM_CHAT_ID ve Vercelu (nebo po jejich přidání Redeploy). Použij tlačítko „Otestovat oznámení“.",
-      email: state(notify.email),
-      emailNote: notify.email.attempted && !notify.email.ok ? notify.email.hint : null,
+      telegram: Boolean(notify.telegram.ok),
+      email: Boolean(notify.email.ok),
+      customerEmail: Boolean(customerEmail.ok),
     };
+
     await redis("HSET", "orders", vs, JSON.stringify(order));
 
-    // technické informace o oznámení vidí jen správce, zákazník je v odpovědi nedostane
-    const { notify: _interni, ...publicOrder } = order;
-    return res.status(200).json({ ok: true, order: publicOrder });
+    return res.status(200).json({ ok: true, order });
   } catch (e) {
     await rollback().catch(() => {});
     return fail(res, 500, "server_error", "Objednávku se nepodařilo uložit, zkus to znovu.");
