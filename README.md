@@ -40,12 +40,9 @@ Názvy tlačítek se mohou mírně lišit podle aktuální podoby Vercelu.
 | `PAYMENT_ACCOUNT` | číslo účtu, např. `19-2000145399/0800` nebo `123456789/0100` | pro QR platbu |
 | `TELEGRAM_BOT_TOKEN` | token bota z @BotFather | pro Telegram |
 | `TELEGRAM_CHAT_ID` | tvoje číslo z @userinfobot | pro Telegram |
-| `SMTP_HOST` | adresa SMTP serveru od poskytovatele e-mailu | pro e-mail (volitelné) |
-| `SMTP_PORT` | port SMTP; výchozí je `465` | pro e-mail (volitelné) |
-| `SMTP_USER` | přihlašovací jméno k SMTP | pro e-mail (volitelné) |
-| `SMTP_PASS` | heslo nebo aplikační heslo k SMTP | pro e-mail (volitelné) |
-| `SHOP_EMAIL` | adresa, na kterou chodí oznámení prodejci | pro e-mail (volitelné) |
-| `EMAIL_FROM` | volitelná adresa odesílatele; jinak se použije `SMTP_USER` | volitelné |
+| `SMTP_USER` | celý Gmail účet pro odesílání (např. ověřená adresa účtu) | pro e-mail (volitelné) |
+| `SMTP_PASS` | heslo aplikace Google; nevkládej běžné heslo k účtu | pro e-mail (volitelné) |
+| `SHOP_EMAIL` | cílová adresa oznámení prodejci; může být jiná než SMTP účet | pro e-mail (volitelné) |
 | `VITE_PACKETA_API_KEY` | veřejný klíč widgetu Zásilkovny z klientské sekce Packeta | pro výběr výdejního místa |
 
 Bez `PAYMENT_ACCOUNT` se QR nezobrazí (zákazníkovi se napíše, že platbu domluvíš).
@@ -63,16 +60,13 @@ IBAN se dopočítá sám.
 
 ### E-mailová oznámení
 
-E-mailová oznámení jsou volitelná a používají SMTP. Nastav ve Vercelu → **Settings → Environment Variables**:
+E-mailová oznámení prodejci i potvrzení objednávek kupujícímu se odesílají přes Gmail SMTP (`smtp.gmail.com`, výchozí port `465`). Ve Vercelu → **Settings → Environment Variables** nastav:
 
-- `SMTP_HOST`: SMTP server poskytovatele e-mailu.
-- `SMTP_PORT`: port SMTP; pokud ho vynecháš, aplikace použije `465`.
-- `SMTP_USER`: přihlašovací jméno k SMTP.
-- `SMTP_PASS`: heslo nebo aplikační heslo k SMTP.
-- `SHOP_EMAIL`: cílová adresa pro oznámení prodejci.
-- `EMAIL_FROM`: volitelné jméno nebo adresa odesílatele; bez něj se použije `SMTP_USER`.
+- `SMTP_USER`: úplná adresa Gmail účtu, který bude poštu odesílat.
+- `SMTP_PASS`: heslo aplikace Google; běžné heslo k účtu nepoužívej ani nikam neposílej.
+- `SHOP_EMAIL`: adresa, na kterou se doručují oznámení prodejci; může být jiná než odesílací Gmail účet.
 
-Aplikace používá stejné SMTP nastavení pro oznámení prodejci i potvrzení objednávky zákazníkovi. E-mail zákazníka je při objednávce povinný. Po změně proměnných proveď **Redeploy**. Nastavení `RESEND_API_KEY` samo o sobě nestačí, protože aktuální kód odesílá poštu přes SMTP.
+Po změně proměnných proveď **Redeploy**. Aplikace jako odesílatele použije `SMTP_USER`; nastavení `SMTP_HOST` a `EMAIL_FROM` se nepoužívá. E-mail zákazníka se odešle na adresu uvedenou v objednávce.
 
 ### Telegram
 1. V Telegramu napiš **@BotFather** → `/mybots` → tvůj bot → **API Token**.
@@ -101,7 +95,6 @@ a ve Vercelu nahradíš novým.
 - Heslo správce se kontroluje na serveru; po 10 špatných pokusech za 15 minut se IP zablokuje.
 - Jedna IP může odeslat max. 5 objednávek za hodinu (ochrana proti zahlcení skladu).
 - Košík a „Moje objednávky“ si zákazník pamatuje ve svém zařízení; ostatní data jsou v databázi.
-- Před spuštěním doplň své údaje v `src/App.jsx` v konstantě `SELLER`
-  (jméno, adresa, IČO) — zobrazují se v obchodních podmínkách a GDPR.
+- Identifikační a kontaktní údaje prodávajícího jsou v konstantě `SELLER` v `src/App.jsx`.
 - Karty z dřívější verze appky (ukládané jen v prohlížeči) se nepřenášejí,
   obchod začíná prázdný.
