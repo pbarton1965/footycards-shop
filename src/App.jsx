@@ -491,7 +491,7 @@ export default function FootyCardsApp() {
       <header style={{ borderBottom: "1px solid #23263380", position: "sticky", top: 0, background: "#12141Cee", backdropFilter: "blur(8px)", zIndex: 10 }}>
         <div style={{ maxWidth: 1180, margin: "0 auto", padding: "18px 24px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <span style={{ fontSize: 22, color: "#C9A227" }}>⚽</span>
+            <img src="/footycardscz-mark.png" alt="" aria-hidden="true" width={44} height={44} style={{ width: 44, height: 44, objectFit: "contain", flexShrink: 0, filter: "drop-shadow(0 0 8px rgba(201,162,39,0.22))" }} />
             <span style={{ fontFamily: "'Fraunces', serif", fontWeight: 700, fontSize: 21, letterSpacing: 0.3 }}>
               FootyCards<span style={{ color: "#C9A227" }}>cz</span>
             </span>
