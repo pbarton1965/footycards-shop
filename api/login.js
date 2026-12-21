@@ -1,15 +1,23 @@
-// /api/login — ověření hesla správce (heslo se posílá v hlavičce x-admin-password)
 import { dbConfigured } from "../lib/redis.js";
-import { isAdmin } from "../lib/auth.js";
+import { login, logout, mutationAllowed } from "../lib/auth.js";
 import { fail } from "../lib/util.js";
 
 export default async function handler(req, res) {
-  if (!process.env.ADMIN_PASSWORD) return fail(res, 503, "admin_not_configured", "Chybí proměnná ADMIN_PASSWORD.");
-  if (!dbConfigured()) return fail(res, 503, "db_not_configured", "Databáze není připojená.");
+  res.setHeader("Cache-Control", "no-store");
+  if (!["POST", "DELETE"].includes(req.method)) return fail(res, 405, "method_not_allowed");
+  if (!mutationAllowed(req)) return fail(res, 403, "forbidden");
+  if (!process.env.ADMIN_PASSWORD || !dbConfigured())
+    return fail(res, 503, "not_configured", "Přihlášení je dočasně nedostupné.");
   try {
-    if (await isAdmin(req)) return res.status(200).json({ ok: true });
-    return fail(res, 401, "unauthorized", "Nesprávné heslo.");
-  } catch (e) {
-    return fail(res, 500, "server_error", String(e.message || e));
+    if (req.method === "DELETE") {
+      await logout(req, res);
+      return res.status(200).json({ ok: true });
+    }
+    const result = await login(req, res, req.body?.password);
+    if (result === "limited") return fail(res, 429, result, "Zkus se přihlásit za 15 minut.");
+    if (result !== "ok") return fail(res, 401, result, "Nesprávné heslo.");
+    return res.status(200).json({ ok: true });
+  } catch {
+    return fail(res, 500, "server_error", "Přihlášení se nepodařilo zpracovat.");
   }
 }

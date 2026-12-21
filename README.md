@@ -14,7 +14,7 @@ zákazníci vidí přesně to, co přidáš ty.
   a pošle ti zprávu na Telegram / e-mail.
 - **Ty (správce)** se přihlásíš odkazem „Správce“ úplně dole na stránce. Pak můžeš
   přidávat, upravovat a mazat karty, vidíš všechny objednávky (s telefonem
-  zákazníka) a můžeš objednávku zrušit — karty se vrátí na sklad.
+  zákazníka). Po kontrole banky ji můžeš označit za zaplacenou nebo nezaplacenou zrušit a vrátit karty na sklad.
 
 ## Nasazení krok za krokem
 
@@ -36,7 +36,10 @@ Názvy tlačítek se mohou mírně lišit podle aktuální podoby Vercelu.
 
 | Název | Hodnota | Povinné |
 |---|---|---|
-| `ADMIN_PASSWORD` | dlouhé heslo pro správu (min. 12 znaků) | ano |
+| `ADMIN_PASSWORD` | unikátní dlouhé heslo pro správu | ano |
+| `ADMIN_SESSION_EPOCH` | změň při rotaci hesla nebo pro odhlášení všech správců | ne |
+| `ORDER_RESERVATION_MINUTES` | 30–10 080 min; výchozí je 1 440 min (24 hodin) | ne |
+| `SHOP_PUBLIC_ORIGIN` | pevná veřejná HTTPS adresa obchodu pro náhledy sdílených karet | doporučeno |
 | `PAYMENT_ACCOUNT` | číslo účtu, např. `19-2000145399/0800` nebo `123456789/0100` | pro QR platbu |
 | `TELEGRAM_BOT_TOKEN` | token bota z @BotFather | pro Telegram |
 | `TELEGRAM_CHAT_ID` | tvoje číslo z @userinfobot | pro Telegram |
@@ -92,9 +95,24 @@ a ve Vercelu nahradíš novým.
 
 ## Dobré vědět
 
-- Heslo správce se kontroluje na serveru; po 10 špatných pokusech za 15 minut se IP zablokuje.
+- Heslo se použije pouze při přihlášení. Relace trvá hodinu a odhlášení ji ruší na serveru. Po 10 požadavcích na přihlášení z jedné IP za 15 minut se další odmítnou. Jde o jedno sdílené heslo, nikoli náhradu MFA.
+- Nové objednávky jsou rezervované do uvedeného termínu. Propadlé rezervace se uvolní při dalším načtení katalogu, seznamu objednávek nebo objednání (max. 100 na požadavek). Není potřeba plánovač. Staré objednávky bez stavu se automaticky nemění.
+- Platbu kontroluje správce v bance ručně, nejde o bankovní integraci. Platbu došlou po expiraci musí vyřešit zvlášť, protože zboží mohlo být znovu nabídnuto.
 - Jedna IP může odeslat max. 5 objednávek za hodinu (ochrana proti zahlcení skladu).
-- Košík a „Moje objednávky“ si zákazník pamatuje ve svém zařízení; ostatní data jsou v databázi.
+- V prohlížeči se trvale ukládá jen košík. Aktuální účtenky jsou v paměti stránky; potvrzení e-mailem závisí na nastavení služby.
 - Identifikační a kontaktní údaje prodávajícího jsou v konstantě `SELLER` v `src/App.jsx`.
 - Karty z dřívější verze appky (ukládané jen v prohlížeči) se nepřenášejí,
   obchod začíná prázdný.
+
+
+## Ověření před vydáním
+
+Použij Node.js 24 a izolované testovací prostředí, nikdy produkční Redis. Lokálně:
+`npm ci`, `npm run build`, `npm audit`, `npm test`. Testy vyžadují
+`redis-server` a `redis-cli` v PATH nebo proměnné `REDIS_SERVER` / `REDIS_CLI`.
+Použijí vlastní Redis na loopbacku bez persistence, žádné ostré SMTP.
+
+Samostatná větev `fix/security-hardening` má vypnuté automatické Vercel nasazení.
+Před vydáním ověř na testovacím Vercelu s vlastní Upstash DB a testovacím e-mailem
+přihlášení i odhlášení, náhled karty, objednávku, stav platby a storno. Po přechodu
+je nutné nové přihlášení správce; starý otevřený košík je nutné obnovit.

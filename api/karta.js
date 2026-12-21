@@ -8,11 +8,14 @@ const esc = (s) =>
 
 export default async function handler(req, res) {
   const id = req.query?.id;
-  const host = req.headers["x-forwarded-host"] || req.headers.host;
-  const origin = `https://${host}`;
+  if (!["GET", "HEAD"].includes(req.method)) return res.status(405).end();
+  const configured = process.env.SHOP_PUBLIC_ORIGIN || (process.env.VERCEL_URL && `https://${process.env.VERCEL_URL}`);
   try {
-    const page = await fetch(`${origin}/index.html`);
-    if (!page.ok) throw new Error("index");
+    const url = new URL(configured);
+    if (url.protocol !== "https:" || url.username || url.password) throw new Error("origin");
+    const origin = url.origin;
+    const page = await fetch(new URL("/index.html", origin), { redirect: "error", signal: AbortSignal.timeout(5000) });
+    if (!page.ok || !page.headers.get("content-type")?.startsWith("text/html")) throw new Error("index");
     let html = await page.text();
 
     if (dbConfigured() && typeof id === "string" && /^[a-z0-9]{6,32}$/i.test(id)) {
@@ -33,7 +36,7 @@ export default async function handler(req, res) {
         html = html
           .replace(/<title>.*?<\/title>/s, "")
           .replace(/<meta property="og:(title|description|url|image)"[^>]*>\s*/g, "")
-          .replace("</head>", `    ${tags}\n  </head>`);
+          .replace("</head>", () => `    ${tags}\n  </head>`);
       }
     }
     res.setHeader("Content-Type", "text/html; charset=utf-8");

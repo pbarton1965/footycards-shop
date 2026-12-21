@@ -1,14 +1,20 @@
 // /api/order POST — vytvoří objednávku, odečte sklad a odešle oznámení
+import { createHash } from "node:crypto";
 import { redis, dbConfigured } from "../lib/redis.js";
 import { rateLimited } from "../lib/auth.js";
 import { notifyAll, sendCustomerEmail } from "../lib/notify.js";
-import { buildSpd, czAccountToIban } from "../lib/payment.js";
+import { createOrder, nextOrderId, reapReservations } from "../lib/order-store.js";
+import { czAccountToIban } from "../lib/payment.js";
 import { str, int, CZK, fail } from "../lib/util.js";
 
 export default async function handler(req, res) {
   if (req.method !== "POST") return fail(res, 405, "method_not_allowed");
   if (!dbConfigured()) return fail(res, 503, "db_not_configured", "Obchod je dočasně nedostupný.");
 
+  res.setHeader("Cache-Control", "no-store");
+  const key = req.headers["idempotency-key"];
+  if (typeof key !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(key))
+    return fail(res, 400, "invalid_checkout_key", "Obnov stránku a zkus to znovu.");
   const b = req.body || {};
   const buyer = {
     name: str(b.buyer?.name, 100),
@@ -20,7 +26,7 @@ export default async function handler(req, res) {
 
   if (!buyer.name || buyer.phone.length < 3)
     return fail(res, 400, "invalid_buyer", "Vyplň jméno a telefon.");
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(buyer.email))
+  if (typeof b.buyer?.email !== "string" || b.buyer.email.trim().length > 100 || !/^[A-Za-z0-9_+%-]+(?:\.[A-Za-z0-9_+%-]+)*@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/.test(buyer.email))
     return fail(res, 400, "invalid_email", "Zadej platný e-mail.");
   const rawPoint = b.shipping?.pickupPoint || {};
   const pickupPoint = {
@@ -46,133 +52,107 @@ export default async function handler(req, res) {
     const qty = int(it?.qty, 1, 99);
     if (typeof it?.id !== "string" || !/^[a-z0-9]{6,32}$/i.test(it.id) || qty === null)
       return fail(res, 400, "invalid_items", "Neplatná položka v košíku.");
-    wanted.set(it.id, (wanted.get(it.id) || 0) + qty);
+    const combined = (wanted.get(it.id) || 0) + qty;
+    if (combined > 99) return fail(res, 400, "invalid_items", "Příliš mnoho kusů jedné karty.");
+    wanted.set(it.id, combined);
   }
 
-  const taken = [];
-  const rollback = async () => {
-    for (const [id, qty] of taken) await redis("HINCRBY", "stock", id, qty);
-  };
-
+  const requested = [...wanted.entries()].sort(([a], [b]) => a.localeCompare(b))
+    .map(([id, qty]) => ({ id, qty }));
+  const fingerprint = createHash("sha256").update(JSON.stringify({ requested, buyer, shipping })).digest("hex");
+  const receipt = ({ id, date, items, total, payment, status, expiresAt }) =>
+    ({ id, date, items, total, payment: status === "pending" && expiresAt > Date.now() ? payment : null, status, expiresAt });
   try {
     if (await rateLimited(req, "order", 5, 3600))
       return fail(res, 429, "rate_limited", "Příliš mnoho objednávek, zkus to později.");
-
-    const ids = [...wanted.keys()];
-    const raws = await redis("HMGET", "cards", ...ids);
-    const cards = raws.map((r) => (r ? JSON.parse(r) : null));
-    const missing = cards.findIndex((c) => !c);
-    if (missing !== -1)
-      return fail(res, 409, "card_missing", "Některá karta už v nabídce není. Obnov stránku.");
-
-    for (let i = 0; i < ids.length; i++) {
-      const left = await redis("HINCRBY", "stock", ids[i], -wanted.get(ids[i]));
-      taken.push([ids[i], wanted.get(ids[i])]);
-      if (left < 0) {
-        await rollback();
-        return fail(res, 409, "out_of_stock", `„${cards[i].name}“ už není skladem v požadovaném množství.`);
-      }
-    }
-
-    const items = cards.map((c) => ({
-      id: c.id,
-      name: c.name,
-      qty: wanted.get(c.id),
-      price: c.price,
-    }));
-    const total = items.reduce((s, i) => s + i.price * i.qty, 0);
-    const vs = String(100000 + Number(await redis("INCR", "order_seq")));
-    const date = new Date().toISOString();
-
+    await reapReservations();
+    const now = Date.now();
+    const vs = await nextOrderId();
     const account = process.env.PAYMENT_ACCOUNT || "";
-    const spd = buildSpd({
-      account,
-      amount: total,
-      vs,
-      message: `FootyCardscz objednavka ${vs}`,
+    const minutes = int(process.env.ORDER_RESERVATION_MINUTES ?? 1440, 30, 10080);
+    if (minutes === null) return fail(res, 503, "configuration_error", "Objednávky jsou dočasně nedostupné.");
+    const [result, record] = await createOrder(key.toLowerCase(), fingerprint, {
+      items: requested, account, iban: czAccountToIban(account) || undefined,
+      order: { id: vs, date: new Date(now).toISOString(), buyer, shipping, status: "pending", expiresAt: now + minutes * 60_000 },
     });
-    const payment = spd
-      ? { account, iban: czAccountToIban(account), amount: total, vs, spd }
-      : null;
+    if (result === "idempotency_conflict")
+      return fail(res, 409, result, "Tento požadavek už patří jiné objednávce.");
+    if (result === "out_of_stock" || result === "card_missing")
+      return fail(res, 409, result, "Některá položka už není skladem v požadovaném množství.");
+    if (result !== "created" && result !== "replay")
+      return fail(res, 503, "catalog_error", "Nabídka je dočasně nedostupná.");
+    const order = JSON.parse(record);
+    if (result === "replay") return res.status(200).json({ ok: true, order: receipt(order) });
+    const { items, total, payment } = order;
 
-    const order = { id: vs, date, items, total, buyer, shipping, payment, notify: {} };
-    await redis("HSET", "orders", vs, JSON.stringify(order));
+    // Notifications never undo a committed order and do not rewrite its state.
+    try {
+      const subject = `Nová objednávka #${vs}`;
+      const lines = [
+        "Údaje kupujícího:",
+        `Jméno: ${buyer.name}`,
+        `Telefon: ${buyer.phone}`,
+        buyer.email ? `E-mail: ${buyer.email}` : null,
+        buyer.address ? `Adresa: ${buyer.address}` : null,
+        buyer.note ? `Poznámka: ${buyer.note}` : null,
+        shipping.method === "packeta"
+          ? `Doprava: Zásilkovna – ${pickupPoint.name}${pickupPoint.street ? `, ${pickupPoint.street}` : ""}${pickupPoint.city ? `, ${pickupPoint.city}` : ""}${pickupPoint.zip ? ` ${pickupPoint.zip}` : ""} (ID ${pickupPoint.id})`
+          : "Doprava: způsob a cena se domluví individuálně.",
+        "Cena dopravy bude potvrzena před uzavřením smlouvy.",
+        `Rezervace do: ${new Date(order.expiresAt).toISOString()}. Po tomto termínu neposílejte platbu bez potvrzení prodejce.`,
+        "",
+        "Karty:",
+        ...items.map((i) => `- ${i.qty}× ${i.name} — ${CZK(i.price * i.qty)}`),
+        "",
+        `Celkem: ${CZK(total)}`,
+        payment
+          ? `Číslo účtu: ${account}\nČástka: ${CZK(total)}\nVariabilní symbol: ${vs}`
+          : "Platbu domluv s kupujícím.",
+      ].filter((l) => l !== null);
 
-    const subject = `Nová objednávka #${vs}`;
-    const lines = [
-      "Údaje kupujícího:",
-      `Jméno: ${buyer.name}`,
-      `Telefon: ${buyer.phone}`,
-      buyer.email ? `E-mail: ${buyer.email}` : null,
-      buyer.address ? `Adresa: ${buyer.address}` : null,
-      buyer.note ? `Poznámka: ${buyer.note}` : null,
-      shipping.method === "packeta"
-        ? `Doprava: Zásilkovna – ${pickupPoint.name}${pickupPoint.street ? `, ${pickupPoint.street}` : ""}${pickupPoint.city ? `, ${pickupPoint.city}` : ""}${pickupPoint.zip ? ` ${pickupPoint.zip}` : ""} (ID ${pickupPoint.id})`
-        : "Doprava: způsob a cena se domluví individuálně.",
-      "Cena dopravy bude potvrzena před uzavřením smlouvy.",
-      "",
-      "Karty:",
-      ...items.map((i) => `- ${i.qty}× ${i.name} — ${CZK(i.price * i.qty)}`),
-      "",
-      `Celkem: ${CZK(total)}`,
-      payment
-        ? `Číslo účtu: ${account}\nČástka: ${CZK(total)}\nVariabilní symbol: ${vs}`
-        : "Platbu domluv s kupujícím.",
-    ].filter((l) => l !== null);
+      // Samostatné potvrzení zákazníkovi
+      const customerLines = [
+        `Dobrý den, ${buyer.name},`,
+        "",
+        `děkujeme za objednávku v obchodě FootyCardscz.`,
+        `Vaše objednávka číslo: #${vs}`,
+        "",
+        "Objednané kartičky:",
+        ...items.map((i) => `- ${i.qty}× ${i.name} — ${CZK(i.price * i.qty)}`),
+        "",
+        `Mezisoučet karet: ${CZK(total)}`,
+        "Cena dopravy bude potvrzena před uzavřením smlouvy.",
+        `Rezervace do: ${new Date(order.expiresAt).toISOString()}. Po tomto termínu neposílejte platbu bez potvrzení prodejce.`,
+        "",
+        payment ? "Platební údaje:" : "Způsob platby bude domluven individuálně.",
+        ...(payment
+          ? [
+              `Číslo účtu: ${account}`,
+              `Částka: ${CZK(total)}`,
+              `Variabilní symbol: ${vs}`,
+            ]
+          : []),
+        "",
+        ...(shipping.method === "packeta"
+          ? [`Výdejní místo Zásilkovny: ${pickupPoint.name}${pickupPoint.street ? `, ${pickupPoint.street}` : ""}${pickupPoint.city ? `, ${pickupPoint.city}` : ""}${pickupPoint.zip ? ` ${pickupPoint.zip}` : ""} (ID ${pickupPoint.id})`]
+          : ["Způsob a cena dopravy se domluví individuálně."]),
+        buyer.address ? `Dodací adresa: ${buyer.address}` : null,
+        "",
+        "Děkujeme za nákup.",
+        "FootyCardscz",
+      ].filter((l) => l !== null);
 
-    // Oznámení pro prodejce a Telegram
-    const notify = await notifyAll(subject, lines.join("\n"));
+      const [notify, customer] = await Promise.all([
+        notifyAll(subject, lines.join("\n")),
+        sendCustomerEmail(buyer.email, `Potvrzení objednávky #${vs} – FootyCardscz`, customerLines.join("\n")),
+      ]);
+      await redis("HSET", "order_notifications", vs, JSON.stringify({
+        telegram: Boolean(notify.telegram.ok), email: Boolean(notify.email.ok), customerEmail: Boolean(customer.ok),
+      }));
 
-    // Samostatné potvrzení zákazníkovi
-    const customerLines = [
-      `Dobrý den, ${buyer.name},`,
-      "",
-      `děkujeme za objednávku v obchodě FootyCardscz.`,
-      `Vaše objednávka číslo: #${vs}`,
-      "",
-      "Objednané kartičky:",
-      ...items.map((i) => `- ${i.qty}× ${i.name} — ${CZK(i.price * i.qty)}`),
-      "",
-      `Mezisoučet karet: ${CZK(total)}`,
-      "Cena dopravy bude potvrzena před uzavřením smlouvy.",
-      "",
-      payment ? "Platební údaje:" : "Způsob platby bude domluven individuálně.",
-      ...(payment
-        ? [
-            `Číslo účtu: ${account}`,
-            `Částka: ${CZK(total)}`,
-            `Variabilní symbol: ${vs}`,
-          ]
-        : []),
-      "",
-      ...(shipping.method === "packeta"
-        ? [`Výdejní místo Zásilkovny: ${pickupPoint.name}${pickupPoint.street ? `, ${pickupPoint.street}` : ""}${pickupPoint.city ? `, ${pickupPoint.city}` : ""}${pickupPoint.zip ? ` ${pickupPoint.zip}` : ""} (ID ${pickupPoint.id})`]
-        : ["Způsob a cena dopravy se domluví individuálně."]),
-      buyer.address ? `Dodací adresa: ${buyer.address}` : null,
-      "",
-      "Děkujeme za nákup.",
-      "FootyCardscz",
-    ].filter((l) => l !== null);
-
-    const customerEmail = buyer.email
-      ? await sendCustomerEmail(
-          buyer.email,
-          `Potvrzení objednávky #${vs} – FootyCardscz`,
-          customerLines.join("\n")
-        )
-      : { attempted: false, ok: false };
-
-    order.notify = {
-      telegram: Boolean(notify.telegram.ok),
-      email: Boolean(notify.email.ok),
-      customerEmail: Boolean(customerEmail.ok),
-    };
-
-    await redis("HSET", "orders", vs, JSON.stringify(order));
-
-    return res.status(200).json({ ok: true, order });
-  } catch (e) {
-    await rollback().catch(() => {});
-    return fail(res, 500, "server_error", "Objednávku se nepodařilo uložit, zkus to znovu.");
+    } catch { console.warn("Order notification failed"); }
+    return res.status(200).json({ ok: true, order: receipt(order) });
+  } catch {
+    return fail(res, 500, "server_error", "Stav objednávky se nepodařilo ověřit. Zkus odeslat znovu bez změny košíku.");
   }
 }

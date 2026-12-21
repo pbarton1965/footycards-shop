@@ -1,35 +1,33 @@
-// /api/orders  GET (seznam všech objednávek) | DELETE ?id= (zrušení + návrat na sklad) — jen správce
-import { redis, hgetall, dbConfigured } from "../lib/redis.js";
-import { isAdmin } from "../lib/auth.js";
+import { hgetall, dbConfigured } from "../lib/redis.js";
+import { isAdmin, mutationAllowed } from "../lib/auth.js";
+import { reapReservations, transitionOrder } from "../lib/order-store.js";
 import { fail } from "../lib/util.js";
 
 export default async function handler(req, res) {
-  if (!dbConfigured()) return fail(res, 503, "db_not_configured", "Databáze není připojená.");
   res.setHeader("Cache-Control", "no-store");
+  if (!dbConfigured()) return fail(res, 503, "db_not_configured", "Databáze není připojená.");
   try {
-    if (!(await isAdmin(req))) return fail(res, 401, "unauthorized", "Nesprávné heslo správce.");
-
+    if (!(await isAdmin(req))) return fail(res, 401, "unauthorized", "Přihlášení správce vypršelo.");
     if (req.method === "GET") {
-      const raw = await hgetall("orders");
-      const orders = Object.values(raw).map((s) => JSON.parse(s)).sort((a, b) => (b.date > a.date ? 1 : -1));
+      await reapReservations();
+      const [raw, notifications] = await Promise.all([hgetall("orders"), hgetall("order_notifications")]);
+      const orders = Object.values(raw).map((s) => {
+        const order = JSON.parse(s);
+        if (notifications[order.id]) order.notify = JSON.parse(notifications[order.id]);
+        return order;
+      }).sort((a, b) => b.date.localeCompare(a.date));
       return res.status(200).json({ ok: true, orders });
     }
-
-    if (req.method === "DELETE") {
-      const id = req.query?.id;
-      const raw = typeof id === "string" ? await redis("HGET", "orders", id) : null;
-      if (!raw) return fail(res, 404, "not_found", "Objednávka neexistuje.");
-      const order = JSON.parse(raw);
-      for (const it of order.items) {
-        // vrátit na sklad jen u karet, které ještě existují
-        if ((await redis("HGET", "stock", it.id)) !== null) await redis("HINCRBY", "stock", it.id, it.qty);
-      }
-      await redis("HDEL", "orders", id);
-      return res.status(200).json({ ok: true });
-    }
-
-    return fail(res, 405, "method_not_allowed");
-  } catch (e) {
-    return fail(res, 500, "server_error", String(e.message || e));
+    if (!["DELETE", "PATCH"].includes(req.method)) return fail(res, 405, "method_not_allowed");
+    if (!mutationAllowed(req)) return fail(res, 403, "forbidden");
+    const id = req.query?.id;
+    if (typeof id !== "string" || !/^\d{1,10}$/.test(id)) return fail(res, 400, "invalid_id");
+    if (req.method === "PATCH" && req.body?.status !== "paid") return fail(res, 400, "invalid_status");
+    const result = await transitionOrder(id, req.method === "PATCH" ? "paid" : "cancelled");
+    if (result === "not_found") return fail(res, 404, result, "Objednávka neexistuje.");
+    if (result !== "ok") return fail(res, 409, result, "Objednávka už není ve stavu, který tuto změnu dovoluje.");
+    return res.status(200).json({ ok: true });
+  } catch {
+    return fail(res, 500, "server_error", "Objednávky se nepodařilo zpracovat.");
   }
 }

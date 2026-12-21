@@ -44,18 +44,11 @@ async function saveKey(key, value) {
 
 // ---------- komunikace se serverem ----------
 
-const getAdminPw = () => { try { return sessionStorage.getItem("fc-admin") || ""; } catch { return ""; } };
-const setAdminPw = (pw) => { try { sessionStorage.setItem("fc-admin", pw); } catch { /* ignore */ } };
-const clearAdminPw = () => { try { sessionStorage.removeItem("fc-admin"); } catch { /* ignore */ } };
-
-async function api(path, { method = "GET", body } = {}) {
-  const headers = {};
-  if (body !== undefined) headers["Content-Type"] = "application/json";
-  if (/^\/api\/(cards|orders|login)/.test(path)) {
-    const pw = getAdminPw();
-    if (pw) headers["x-admin-password"] = pw;
-  }
-  const r = await fetch(path, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
+async function api(path, { method = "GET", body, headers = {} } = {}) {
+  const requestHeaders = { ...headers };
+  if (method !== "GET") requestHeaders["X-FC-Request"] = "1";
+  if (body !== undefined) requestHeaders["Content-Type"] = "application/json";
+  const r = await fetch(path, { method, headers: requestHeaders, credentials: "same-origin", body: body !== undefined ? JSON.stringify(body) : undefined });
   let data = null;
   try { data = await r.json(); } catch { /* ne-JSON odpověď */ }
   if (!r.ok) {
@@ -281,6 +274,7 @@ export default function FootyCardsApp() {
   const [admin, setAdmin] = useState(false);
   const [cart, setCart] = useState({});
   const [myOrders, setMyOrders] = useState([]);
+  const checkout = useRef(null);
   const [buyer, setBuyer] = useState(EMPTY_BUYER);
   const [view, setView] = useState("catalog");
   const [search, setSearch] = useState("");
@@ -294,7 +288,6 @@ export default function FootyCardsApp() {
       setCards(data.cards);
       setAdmin(!!data.admin);
       setLoadError("");
-      if (!data.admin) clearAdminPw();
     } catch (e) {
       setLoadError(e.message || "Nepodařilo se načíst nabídku.");
       setCards((c) => c ?? []);
@@ -304,16 +297,17 @@ export default function FootyCardsApp() {
   useEffect(() => {
     (async () => {
       setCart(await loadKey("footycards-cart", {}));
-      setBuyer(await loadKey("footycards-buyer", EMPTY_BUYER));
-      setMyOrders(await loadKey("footycards-myorders", []));
+      try {
+        localStorage.removeItem("footycards-buyer");
+        localStorage.removeItem("footycards-myorders");
+        sessionStorage.removeItem("fc-admin");
+      } catch { /* storage disabled */ }
       setLocalReady(true);
     })();
     refreshCards();
   }, []);
 
   useEffect(() => { if (localReady) saveKey("footycards-cart", cart); }, [cart, localReady]);
-  useEffect(() => { if (localReady) saveKey("footycards-buyer", buyer); }, [buyer, localReady]);
-  useEffect(() => { if (localReady) saveKey("footycards-myorders", myOrders); }, [myOrders, localReady]);
 
   // košík: zahodit karty, které už nejsou, a srovnat počty podle skladu
   useEffect(() => {
@@ -382,12 +376,14 @@ export default function FootyCardsApp() {
 
   async function placeOrder(buyerInfo, shipping) {
     if (cartItems.length === 0) return { ok: false, message: "Košík je prázdný." };
+    const body = { items: cartItems.map(({ card, qty }) => ({ id: card.id, qty })), buyer: buyerInfo, shipping, termsAccepted: true };
+    const signature = JSON.stringify(body);
+    if (checkout.current?.signature !== signature) checkout.current = { signature, key: crypto.randomUUID() };
     try {
       const data = await api("/api/order", {
-        method: "POST",
-        body: { items: cartItems.map(({ card, qty }) => ({ id: card.id, qty })), buyer: buyerInfo, shipping, termsAccepted: true },
+        method: "POST", body, headers: { "Idempotency-Key": checkout.current.key },
       });
-      setMyOrders((prev) => [data.order, ...prev]);
+      setMyOrders((prev) => [data.order, ...prev.filter((o) => o.id !== data.order.id)]);
       setCart({});
       setBuyer(buyerInfo);
       await refreshCards();
@@ -408,7 +404,7 @@ export default function FootyCardsApp() {
       if (okMsg) showToast(okMsg);
       return { ok: true };
     } catch (e) {
-      if (e.status === 401) { clearAdminPw(); setAdmin(false); }
+      if (e.status === 401) setAdmin(false);
       return { ok: false, message: e.message };
     }
   }
@@ -421,23 +417,23 @@ export default function FootyCardsApp() {
   const deleteCard = (id) => adminAction(() => api(`/api/cards?id=${id}`, { method: "DELETE" }), "Karta smazána");
 
   async function login(pw) {
-    setAdminPw(pw);
     try {
-      await api("/api/login", { method: "POST" });
+      await api("/api/login", { method: "POST", body: { password: pw } });
       await refreshCards();
       setView("catalog");
       showToast("Přihlášen jako správce");
       return { ok: true };
     } catch (e) {
-      clearAdminPw();
       return { ok: false, message: e.message };
     }
   }
-  function logout() {
-    clearAdminPw();
-    setAdmin(false);
-    refreshCards();
-    setView("catalog");
+  async function logout() {
+    try {
+      await api("/api/login", { method: "DELETE" });
+      setAdmin(false);
+      await refreshCards();
+      setView("catalog");
+    } catch (e) { showToast(e.message); }
   }
 
   const totalValue = useMemo(() => (cards || []).reduce((s, c) => s + c.price * c.qty, 0), [cards]);
@@ -564,7 +560,7 @@ export default function FootyCardsApp() {
           <AdminOrdersView
             showToast={showToast}
             refreshCards={refreshCards}
-            onUnauthorized={() => { clearAdminPw(); setAdmin(false); }}
+            onUnauthorized={() => setAdmin(false)}
           />
         )}
         {current === "login" && <LoginView admin={admin} onLogin={login} onLogout={logout} />}
@@ -957,7 +953,16 @@ function PaymentBox({ payment }) {
   );
 }
 
-function OrderCard({ order: o, admin = false, onCancel }) {
+function OrderCard({ order: o, admin = false, onCancel, onPaid }) {
+  const [expired, setExpired] = useState(() => Boolean(o.expiresAt && o.expiresAt <= Date.now()));
+  useEffect(() => {
+    setExpired(Boolean(o.expiresAt && o.expiresAt <= Date.now()));
+    if (o.status !== "pending" || !o.expiresAt) return;
+    const timer = setTimeout(() => setExpired(true), Math.max(0, o.expiresAt - Date.now()));
+    return () => clearTimeout(timer);
+  }, [o.expiresAt, o.status]);
+  const status = o.status === "pending" && expired ? "expired" : o.status;
+  const labels = { pending: "Čeká na zaplacení", paid: "Zaplaceno", cancelled: "Zrušeno", expired: "Rezervace vypršela" };
   const [confirm, setConfirm] = useState(false);
   const btn = { borderRadius: 8, border: "1px solid #2A2E3D", background: "transparent", color: "#8B92A6", cursor: "pointer", padding: "7px 12px", fontSize: 12.5 };
   const badge = (ok, label) => (
@@ -973,6 +978,7 @@ function OrderCard({ order: o, admin = false, onCancel }) {
         </span>
         <span style={{ fontFamily: "'Fraunces', serif", fontSize: 17, fontWeight: 600, color: "#C9A227" }}>{CZK(o.total)}</span>
       </div>
+      {status && <p>{labels[status]}{status === "pending" && o.expiresAt ? ` · do ${new Date(o.expiresAt).toLocaleString("cs-CZ")}` : ""}</p>}
       {admin && o.notify && (
         <div style={{ marginBottom: 12, display: "flex", gap: 6, flexWrap: "wrap" }}>
           {badge(o.notify.telegram, o.notify.telegram ? "Telegram odeslán" : "Telegram neodeslán")}
@@ -1005,14 +1011,15 @@ function OrderCard({ order: o, admin = false, onCancel }) {
           </div>
         ))}
       </div>
-      {o.payment && !admin && <PaymentBox payment={o.payment} />}
+      {o.payment && !admin && status === "pending" && <PaymentBox payment={o.payment} />}
       {admin && o.payment && (
         <div style={{ fontSize: 12, color: "#8B92A6", marginBottom: 12 }}>Variabilní symbol platby: <span style={{ fontFamily: "'JetBrains Mono', monospace", color: "#EDEAE0" }}>{o.payment.vs}</span></div>
       )}
-      {!o.payment && !admin && (
+      {!o.payment && !admin && status === "pending" && (
         <div style={{ fontSize: 12.5, color: "#8B92A6" }}>Platbu a doručení s tebou prodejce domluví na uvedeném telefonu.</div>
       )}
-      {admin && (
+      {admin && status === "pending" && <button style={btn} onClick={() => onPaid(o.id)}>Označit jako zaplacenou</button>}
+      {admin && (!status || status === "pending") && (
         confirm ? (
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <span style={{ fontSize: 12.5, color: "#E26D68" }}>Opravdu zrušit a vrátit karty na sklad?</span>
@@ -1034,7 +1041,7 @@ function OrdersView({ orders }) {
         <ClipboardList size={22} color="#C9A227" /> Moje objednávky
       </h1>
       <p style={{ color: "#8B92A6", fontSize: 13, marginBottom: 22 }}>
-        Objednávky odeslané z tohoto zařízení. Prodejce o nich ví a ozve se ti. Platbu můžeš provést QR kódem u dané objednávky.
+        Objednávky z této návštěvy. Potvrzení s platebními údaji dostaneš e-mailem, pokud se ho podaří doručit.
       </p>
       {orders.length === 0 ? (
         <div style={{ textAlign: "center", padding: "50px 0", color: "#8B92A6" }}>
@@ -1066,6 +1073,17 @@ function AdminOrdersView({ showToast, refreshCards, onUnauthorized }) {
   }
   useEffect(() => { load(); }, []);
 
+  async function markPaid(id) {
+    try {
+      await api(`/api/orders?id=${id}`, { method: "PATCH", body: { status: "paid" } });
+      await load();
+      showToast("Platba potvrzena");
+    } catch (e) {
+      if (e.status === 401) onUnauthorized();
+      setErr(e.message);
+    }
+  }
+
   async function cancel(id) {
     try {
       await api(`/api/orders?id=${id}`, { method: "DELETE" });
@@ -1094,7 +1112,7 @@ function AdminOrdersView({ showToast, refreshCards, onUnauthorized }) {
         <div style={{ textAlign: "center", padding: "50px 0", color: "#8B92A6" }}>Zatím žádné objednávky.</div>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          {orders.map((o) => <OrderCard key={o.id} order={o} admin onCancel={cancel} />)}
+          {orders.map((o) => <OrderCard key={o.id} order={o} admin onCancel={cancel} onPaid={markPaid} />)}
         </div>
       )}
     </div>
@@ -1389,7 +1407,7 @@ function PrivacyView() {
 
       <H2>5. Uložení údajů</H2>
       <p>Objednávky jsou uloženy v databázi aplikace. Aplikace je po vyřízení automaticky nemaže; správce musí jejich potřebnost pravidelně posoudit a odstranit údaje, které už nejsou potřebné pro vyřízení objednávky, právní povinnosti nebo ochranu právních nároků. Údaje, které je nutné uchovat podle zákona, se uchovávají po dobu stanovenou příslušným předpisem.</p>
-      <p>Na zařízení kupujícího aplikace ukládá do místního úložiště prohlížeče vyplněné kontaktní údaje a kopie vlastních objednávek. Tyto údaje zůstávají v prohlížeči, dokud kupující nevymaže data tohoto webu nebo dokud je aplikace nepřepíše či neodstraní.</p>
+      <p>Prohlížeč uchovává jen obsah košíku. Kontaktní údaje a kopie objednávek se do trvalého místního úložiště neukládají.</p>
 
       <H2>6. Práva kupujícího</H2>
       <p>Kupující může požádat o přístup ke svým údajům, jejich opravu, výmaz nebo omezení zpracování. Může vznést námitku proti zpracování založenému na oprávněném zájmu. O přenositelnost může požádat u údajů zpracovávaných automatizovaně na základě smlouvy nebo souhlasu. Žádost lze poslat na {SELLER.email}. Výmaz se nevztahuje na údaje, které musí správce dále uchovávat podle zákona nebo které potřebuje k uplatnění či obraně právních nároků.</p>

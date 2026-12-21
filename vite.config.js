@@ -8,5 +8,7 @@ const buildDate = new Date().toLocaleString("cs-CZ", {
 
 export default defineConfig({
   plugins: [react()],
+  server: { host: "127.0.0.1" },
+  preview: { host: "127.0.0.1" },
   define: { __BUILD_DATE__: JSON.stringify(buildDate) },
 });

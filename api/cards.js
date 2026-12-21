@@ -2,7 +2,8 @@
 // Karta má až dvě strany: přední (image) a zadní (imageBack), obě jako JPEG dataURL.
 import { randomUUID } from "node:crypto";
 import { redis, hgetall, dbConfigured } from "../lib/redis.js";
-import { isAdmin } from "../lib/auth.js";
+import { reapReservations } from "../lib/order-store.js";
+import { isAdmin, mutationAllowed } from "../lib/auth.js";
 import { CONDITIONS, str, int, fail } from "../lib/util.js";
 
 const IMG_RE = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/;
@@ -20,6 +21,7 @@ export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
   try {
     if (req.method === "GET") {
+      await reapReservations();
       const [cardsRaw, stock] = await Promise.all([hgetall("cards"), hgetall("stock")]);
       const admin = await isAdmin(req);
       let cards = Object.values(cardsRaw)
@@ -30,6 +32,7 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true, cards, admin });
     }
 
+    if (!mutationAllowed(req)) return fail(res, 403, "forbidden");
     if (!(await isAdmin(req))) return fail(res, 401, "unauthorized", "Nesprávné heslo správce.");
 
     if (req.method === "POST") {
@@ -102,7 +105,7 @@ export default async function handler(req, res) {
     }
 
     return fail(res, 405, "method_not_allowed");
-  } catch (e) {
-    return fail(res, 500, "server_error", String(e.message || e));
+  } catch {
+    return fail(res, 500, "server_error", "Katalog se nepodařilo zpracovat.");
   }
 }
