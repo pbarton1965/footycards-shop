@@ -114,8 +114,10 @@ export default async function handler(req, res) {
       const customerLines = [
         `Dobrý den, ${buyer.name},`,
         "",
-        `děkujeme za objednávku v obchodě FootyCardscz.`,
-        `Vaše objednávka číslo: #${vs}`,
+        `Vaši objednávku jsme přijali a předali prodávajícímu k vyřízení.`,
+        `Tento e-mail potvrzuje přijetí objednávky systémem, nikoli její přijetí prodávajícím.`,
+        `Kupní smlouva vznikne až samostatným potvrzením objednávky prodávajícím.`,
+        `Číslo objednávky: #${vs}`,
         "",
         "Objednané kartičky:",
         ...items.map((i) => `- ${i.qty}× ${i.name} — ${CZK(i.price * i.qty)}`),
@@ -138,13 +140,13 @@ export default async function handler(req, res) {
           : ["Způsob a cena dopravy se domluví individuálně."]),
         buyer.address ? `Dodací adresa: ${buyer.address}` : null,
         "",
-        "Děkujeme za nákup.",
+        "Děkujeme za důvěru.",
         "FootyCardscz",
       ].filter((l) => l !== null);
 
       const [notify, customer] = await Promise.all([
         notifyAll(subject, lines.join("\n")),
-        sendCustomerEmail(buyer.email, `Potvrzení objednávky #${vs} – FootyCardscz`, customerLines.join("\n")),
+        sendCustomerEmail(buyer.email, `Přijetí objednávky #${vs} – FootyCardscz`, customerLines.join("\n")),
       ]);
       await redis("HSET", "order_notifications", vs, JSON.stringify({
         telegram: Boolean(notify.telegram.ok), email: Boolean(notify.email.ok), customerEmail: Boolean(customer.ok),
