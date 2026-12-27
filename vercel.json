@@ -1,3 +1,10 @@
 {
-  "rewrites": [{ "source": "/karta/:id", "destination": "/api/karta?id=:id" }]
+  "rewrites": [{ "source": "/karta/:id", "destination": "/api/karta?id=:id" }],
+  "schedules": {
+    "expire-orders": {
+      "schedule": "*/15 * * * *",
+      "path": "/api/expire-orders",
+      "requestMethod": "GET"
+    }
+  }
 }

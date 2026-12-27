@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { redis, hgetall, dbConfigured } from "../lib/redis.js";
 import { isAdmin } from "../lib/auth.js";
 import { CONDITIONS, str, int, fail } from "../lib/util.js";
+import { expirePendingOrders } from "../lib/orders.js";
 
 const IMG_RE = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/;
 const MAX_IMG = 450_000; // znaků dataURL na jednu stranu (~330 kB)
@@ -20,6 +21,7 @@ export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
   try {
     if (req.method === "GET") {
+      await expirePendingOrders();
       const [cardsRaw, stock] = await Promise.all([hgetall("cards"), hgetall("stock")]);
       const admin = await isAdmin(req);
       let cards = Object.values(cardsRaw)
