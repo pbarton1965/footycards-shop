@@ -4,7 +4,7 @@ import { rateLimited } from "../lib/auth.js";
 import { notifyAll, sendCustomerEmail } from "../lib/notify.js";
 import { buildSpd, czAccountToIban } from "../lib/payment.js";
 import { str, int, CZK, fail } from "../lib/util.js";
-import { createOrderWithStock, expirePendingOrders } from "../lib/orders.js";
+import { createOrderWithStock, expirePendingOrders, updateOrderNotifications } from "../lib/orders.js";
 
 export default async function handler(req, res) {
   if (req.method !== "POST") return fail(res, 405, "method_not_allowed");
@@ -165,15 +165,14 @@ export default async function handler(req, res) {
         )
       : { attempted: false, ok: false };
 
-    order.notify = {
+    await updateOrderNotifications(vs, {
       telegram: Boolean(notify.telegram.ok),
       email: Boolean(notify.email.ok),
       customerEmail: Boolean(customerEmail.ok),
-    };
+    });
+    const savedOrder = await redis("HGET", "orders", vs);
 
-    await redis("HSET", "orders", vs, JSON.stringify(order));
-
-    return res.status(200).json({ ok: true, order });
+    return res.status(200).json({ ok: true, order: JSON.parse(savedOrder) });
   } catch (e) {
     return fail(res, 500, "server_error", "Objednávku se nepodařilo uložit, zkus to znovu.");
   }
