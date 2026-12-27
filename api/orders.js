@@ -2,7 +2,7 @@
 import { redis, hgetall, dbConfigured } from "../lib/redis.js";
 import { isAdmin } from "../lib/auth.js";
 import { fail } from "../lib/util.js";
-import { expirePendingOrders, updateOrderStatus } from "../lib/orders.js";
+import { expirePendingOrders, updateOrderStatus, cancelOrder } from "../lib/orders.js";
 
 const ALLOWED_STATUSES = new Set(["confirmed", "paid", "completed"]);
 
@@ -33,16 +33,10 @@ export default async function handler(req, res) {
 
     if (req.method === "DELETE") {
       const id = req.query?.id;
-      const raw = typeof id === "string" ? await redis("HGET", "orders", id) : null;
-      if (!raw) return fail(res, 404, "not_found", "Objednávka neexistuje.");
-      const order = JSON.parse(raw);
-      if (order.stockReleased !== true) {
-        for (const it of order.items || []) {
-          if ((await redis("HGET", "stock", it.id)) !== null)
-            await redis("HINCRBY", "stock", it.id, it.qty);
-        }
-      }
-      await redis("HDEL", "orders", id);
+      if (typeof id !== "string" || !id) return fail(res, 400, "invalid_id", "Chybí číslo objednávky.");
+      const result = await cancelOrder(id);
+      if (result === 0) return fail(res, 404, "not_found", "Objednávka neexistuje.");
+      if (result === -1) return fail(res, 409, "order_expired", "Objednávka již vypršela.");
       return res.status(200).json({ ok: true });
     }
 
