@@ -115,6 +115,23 @@ test("checkout, reservation lifecycle, and administrator sessions (isolated Redi
   await reapReservations(paid.expiresAt);
   assert.equal(await cli("HGET","stock",stockId),"0");
   assert.equal(JSON.parse(await cli("HGET","orders",paid.id)).status,"paid");
+  // Existing orders from the pre-reservation format have no status or expiresAt.
+  const legacyId = "900001";
+  await cli("HSET", "orders", legacyId, JSON.stringify({
+    id: legacyId, date: new Date().toISOString(), items: [{ id: stockId, name: "Karta A", qty: 1, price: 125 }],
+    total: 125, buyer: { name: "Legacy", phone: "12345", email: "legacy@example.invalid" },
+    shipping: { method: "individual" }, payment: null,
+  }));
+  const legacyCancel = response();
+  await ordersHandler({ ...adminReq, method: "DELETE", query: { id: legacyId } }, legacyCancel);
+  assert.equal(legacyCancel.code, 200);
+  assert.equal(await cli("HGET", "stock", stockId), "1");
+  assert.equal(JSON.parse(await cli("HGET", "orders", legacyId)).status, "cancelled");
+  const duplicateLegacyCancel = response();
+  await ordersHandler({ ...adminReq, method: "DELETE", query: { id: legacyId } }, duplicateLegacyCancel);
+  assert.equal(duplicateLegacyCancel.code, 200);
+  assert.equal(await cli("HGET", "stock", stockId), "1");
+
   const loggedOut = response();
   await loginHandler({...adminReq}, loggedOut);
   const stale = response();
