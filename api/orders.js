@@ -27,6 +27,7 @@ export default async function handler(req, res) {
       const result = await updateOrderStatus(id, status);
       if (result === 0) return fail(res, 404, "not_found", "Objednávka neexistuje.");
       if (result === -1) return fail(res, 409, "order_expired", "Objednávka již vypršela a karty byly vráceny do nabídky.");
+      if (result === -2) return fail(res, 409, "invalid_status_transition", "Tento přechod stavu objednávky není povolen.");
       const updated = await redis("HGET", "orders", id);
       return res.status(200).json({ ok: true, order: JSON.parse(updated) });
     }
