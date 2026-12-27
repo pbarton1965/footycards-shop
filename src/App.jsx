@@ -982,6 +982,7 @@ function OrderCard({ order: o, admin = false, onCancel, onStatusChange }) {
             paid: "Zaplacená",
             completed: "Dokončená",
             expired: "Prošlá – karty vráceny do nabídky",
+            cancelled: "Zrušená – karty vráceny do nabídky",
           })[o.status] || "Starší objednávka – bez automatické expirace"}</span>
           {o.status === "pending" && o.expiresAt && <span style={{ color: "#C9A227" }}>Rezervace do: {new Date(o.expiresAt).toLocaleString("cs-CZ")}</span>}
         </div>
@@ -1037,7 +1038,7 @@ function OrderCard({ order: o, admin = false, onCancel, onStatusChange }) {
       {admin && o.status === "paid" && (
         <button style={{ ...btn, marginBottom: 8 }} onClick={() => onStatusChange(o.id, "completed")}>Označit jako dokončenou</button>
       )}
-      {admin && o.status !== "expired" && (
+      {admin && o.status !== "expired" && o.status !== "cancelled" && (
         confirm ? (
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <span style={{ fontSize: 12.5, color: "#E26D68" }}>Opravdu zrušit a vrátit karty na sklad?</span>
