@@ -957,7 +957,7 @@ function PaymentBox({ payment }) {
   );
 }
 
-function OrderCard({ order: o, admin = false, onCancel }) {
+function OrderCard({ order: o, admin = false, onCancel, onStatusChange }) {
   const [confirm, setConfirm] = useState(false);
   const btn = { borderRadius: 8, border: "1px solid #2A2E3D", background: "transparent", color: "#8B92A6", cursor: "pointer", padding: "7px 12px", fontSize: 12.5 };
   const badge = (ok, label) => (
@@ -973,6 +973,19 @@ function OrderCard({ order: o, admin = false, onCancel }) {
         </span>
         <span style={{ fontFamily: "'Fraunces', serif", fontSize: 17, fontWeight: 600, color: "#C9A227" }}>{CZK(o.total)}</span>
       </div>
+      {admin && (
+        <div style={{ marginBottom: 12, display: "flex", gap: 8, flexWrap: "wrap", fontSize: 12, color: "#C7CBD6" }}>
+          <strong>Stav:</strong>
+          <span>{({
+            pending: "Čeká na potvrzení",
+            confirmed: "Potvrzená",
+            paid: "Zaplacená",
+            completed: "Dokončená",
+            expired: "Prošlá – karty vráceny do nabídky",
+          })[o.status] || "Starší objednávka – bez automatické expirace"}</span>
+          {o.status === "pending" && o.expiresAt && <span style={{ color: "#C9A227" }}>Rezervace do: {new Date(o.expiresAt).toLocaleString("cs-CZ")}</span>}
+        </div>
+      )}
       {admin && o.notify && (
         <div style={{ marginBottom: 12, display: "flex", gap: 6, flexWrap: "wrap" }}>
           {badge(o.notify.telegram, o.notify.telegram ? "Telegram odeslán" : "Telegram neodeslán")}
@@ -1012,7 +1025,19 @@ function OrderCard({ order: o, admin = false, onCancel }) {
       {!o.payment && !admin && (
         <div style={{ fontSize: 12.5, color: "#8B92A6" }}>Platbu a doručení s tebou prodejce domluví na uvedeném telefonu.</div>
       )}
-      {admin && (
+      {admin && o.status === "pending" && (
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
+          <button style={btn} onClick={() => onStatusChange(o.id, "confirmed")}>Potvrdit objednávku</button>
+          <button style={btn} onClick={() => onStatusChange(o.id, "paid")}>Označit jako zaplacenou</button>
+        </div>
+      )}
+      {admin && o.status === "confirmed" && (
+        <button style={{ ...btn, marginBottom: 8 }} onClick={() => onStatusChange(o.id, "paid")}>Označit jako zaplacenou</button>
+      )}
+      {admin && o.status === "paid" && (
+        <button style={{ ...btn, marginBottom: 8 }} onClick={() => onStatusChange(o.id, "completed")}>Označit jako dokončenou</button>
+      )}
+      {admin && o.status !== "expired" && (
         confirm ? (
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <span style={{ fontSize: 12.5, color: "#E26D68" }}>Opravdu zrušit a vrátit karty na sklad?</span>
@@ -1077,6 +1102,18 @@ function AdminOrdersView({ showToast, refreshCards, onUnauthorized }) {
     }
   }
 
+  async function changeStatus(id, status) {
+    try {
+      await api("/api/orders", { method: "PATCH", body: { id, status } });
+      await load();
+      showToast(status === "confirmed" ? "Objednávka potvrzena" : status === "paid" ? "Objednávka označena jako zaplacená" : "Objednávka dokončena");
+    } catch (e) {
+      setErr(e.message);
+      await load();
+      await refreshCards();
+    }
+  }
+
   return (
     <div style={{ maxWidth: 680, margin: "0 auto" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18, gap: 10 }}>
@@ -1094,7 +1131,7 @@ function AdminOrdersView({ showToast, refreshCards, onUnauthorized }) {
         <div style={{ textAlign: "center", padding: "50px 0", color: "#8B92A6" }}>Zatím žádné objednávky.</div>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          {orders.map((o) => <OrderCard key={o.id} order={o} admin onCancel={cancel} />)}
+          {orders.map((o) => <OrderCard key={o.id} order={o} admin onCancel={cancel} onStatusChange={changeStatus} />)}
         </div>
       )}
     </div>
