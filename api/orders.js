@@ -36,7 +36,8 @@ export default async function handler(req, res) {
       if (typeof id !== "string" || !id) return fail(res, 400, "invalid_id", "Chybí číslo objednávky.");
       const result = await cancelOrder(id);
       if (result === 0) return fail(res, 404, "not_found", "Objednávka neexistuje.");
-      if (result === -1) return fail(res, 409, "order_expired", "Objednávka již vypršela.");
+      if (result === -1) return fail(res, 409, "order_expired", "Objednávka již vypršela nebo byla zrušena.");
+      if (result === -2) return fail(res, 409, "order_not_cancellable", "Zaplacenou nebo dokončenou objednávku nelze zrušit tímto způsobem.");
       return res.status(200).json({ ok: true });
     }
 
