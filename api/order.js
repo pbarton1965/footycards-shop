@@ -120,7 +120,8 @@ export default async function handler(req, res) {
     ].filter((l) => l !== null);
 
     // Oznámení pro prodejce a Telegram
-    const notify = await notifyAll(subject, lines.join("\n"));
+    let notify = { telegram: { ok: false }, email: { ok: false } };
+    try { notify = await notifyAll(subject, lines.join("\n")); } catch {}
 
     // Samostatné potvrzení zákazníkovi
     const customerLines = [
@@ -157,22 +158,24 @@ export default async function handler(req, res) {
       "FootyCardscz",
     ].filter((l) => l !== null);
 
-    const customerEmail = buyer.email
-      ? await sendCustomerEmail(
+    let customerEmail = { attempted: false, ok: false };
+    if (buyer.email) {
+      try {
+        customerEmail = await sendCustomerEmail(
           buyer.email,
           `Přijetí objednávky #${vs} – FootyCardscz`,
           customerLines.join("\n")
-        )
-      : { attempted: false, ok: false };
+        );
+      } catch {}
+    }
 
-    await updateOrderNotifications(vs, {
+    order.notify = {
       telegram: Boolean(notify.telegram.ok),
       email: Boolean(notify.email.ok),
       customerEmail: Boolean(customerEmail.ok),
-    });
-    const savedOrder = await redis("HGET", "orders", vs);
-
-    return res.status(200).json({ ok: true, order: JSON.parse(savedOrder) });
+    };
+    try { await updateOrderNotifications(vs, order.notify); } catch {}
+    return res.status(200).json({ ok: true, order });
   } catch (e) {
     return fail(res, 500, "server_error", "Objednávku se nepodařilo uložit, zkus to znovu.");
   }
